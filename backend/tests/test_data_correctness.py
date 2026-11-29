@@ -8,6 +8,7 @@ import copy
 import os
 import sys
 import threading
+from calendar import monthrange
 from datetime import datetime
 from unittest import mock
 
@@ -24,6 +25,14 @@ import auth as auth_module
 import db as db_module
 
 ACCOUNTING = "/admin/api/accounting"
+
+
+def _this_month_stats_url():
+    """涵蓋整個本月的統計查詢；結束日寫死 28 的話，29 日起當天的記錄會被排除。"""
+    now = datetime.now()
+    month = now.strftime("%Y-%m")
+    last_day = monthrange(now.year, now.month)[1]
+    return f"{ACCOUNTING}/stats?start_date={month}-01&end_date={month}-{last_day}"
 
 
 @pytest.fixture
@@ -309,8 +318,7 @@ class TestRecurringApplyIdempotent:
         assert self._count(item_id) == 1
 
     def test_apply_invalidates_stats_cache(self, client, headers):
-        month = datetime.now().strftime("%Y-%m")
-        url = f"{ACCOUNTING}/stats?start_date={month}-01&end_date={month}-28"
+        url = _this_month_stats_url()
         before = client.get(url, headers=headers).get_json()
         item_id = self._create(client, headers)
         client.post(f"/admin/api/recurring/{item_id}/apply", headers=headers)
@@ -329,8 +337,7 @@ class TestRecurringApplyIdempotent:
 
 class TestRepaymentInvalidatesStatsCache:
     def test_repay_updates_stats_immediately(self, client, headers):
-        month = datetime.now().strftime("%Y-%m")
-        url = f"{ACCOUNTING}/stats?start_date={month}-01&end_date={month}-28"
+        url = _this_month_stats_url()
         before = client.get(url, headers=headers).get_json()
         debt_id = _make_debt(client, headers)
         r = client.post(
