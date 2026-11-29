@@ -398,14 +398,10 @@ class TestWalletBalances:
         assert unclassified["name"] == "未分類"
         assert unclassified["income"] >= 500
 
-    def test_archived_wallet_excluded_from_list(
+    def test_archived_wallet_with_zero_balance_excluded_from_list(
         self, client, auth_headers, created_wallet_id
     ):
-        client.post(
-            "/admin/api/accounting/records",
-            json=_record_payload(200, "income", wallet_id=created_wallet_id),
-            headers=auth_headers,
-        )
+        """還有餘額的封存錢包要列出（見 test_balance_invariants.py），空的才排除。"""
         client.delete(f"/admin/api/wallets/{created_wallet_id}", headers=auth_headers)
 
         balances = client.get(

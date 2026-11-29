@@ -9,7 +9,7 @@ GET    /admin/api/wallets                       列出錢包（預設不含已�
 POST   /admin/api/wallets                       新增錢包
 PUT    /admin/api/wallets/<id>                  更新錢包
 DELETE /admin/api/wallets/<id>                  封存錢包（不刪除歷史關聯記錄）
-GET    /admin/api/wallets/balances              各錢包即時餘額（含「未分類」）
+GET    /admin/api/wallets/balances              各錢包即時餘額（含「未分類」與還有錢的封存錢包）
 GET    /admin/api/wallets/location-summary      帳戶 × 位置（銀行/現金）雙維度餘額
 GET    /admin/api/wallets/<id>/balance-history  單一錢包近 N 月餘額變化
 GET    /admin/api/wallets/restricted-funds      目前還鎖著的受限資金列表（未解鎖）
@@ -48,6 +48,11 @@ def _serialize_wallet(w):
         "archived": bool(w.get("archived", False)),
         "created_at": w["created_at"].isoformat() if w.get("created_at") else None,
     }
+
+
+def _has_money(*amounts):
+    """任一金額（算到分）不為零。直接跟 0 比會被浮點誤差騙到。"""
+    return any(round(a, 2) != 0 for a in amounts)
 
 
 @bp.route("/admin/api/wallets", methods=["GET"])
@@ -219,9 +224,7 @@ def get_wallet_balances():
         user_oid = ObjectId(request.user_id)
 
         wallets = list(
-            db.wallets_collection.find(
-                {"user_id": user_oid, "archived": {"$ne": True}}
-            ).sort("created_at", 1)
+            db.wallets_collection.find({"user_id": user_oid}).sort("created_at", 1)
         )
 
         pipeline = [
@@ -246,7 +249,7 @@ def get_wallet_balances():
             rtype = row["_id"].get("type")
             bucket[rtype] = bucket.get(rtype, 0.0) + row["total"]
 
-        def build(key, name, icon=None, color=None, is_default=False):
+        def build(key, name, icon=None, color=None, is_default=False, archived=False):
             s = sums.get(key, {"income": 0.0, "expense": 0.0})
             income = s.get("income", 0.0)
             expense = s.get("expense", 0.0)
@@ -256,6 +259,7 @@ def get_wallet_balances():
                 "icon": icon,
                 "color": color,
                 "is_default": is_default,
+                "archived": archived,
                 "income": income,
                 "expense": expense,
                 "balance": income - expense,
@@ -268,9 +272,12 @@ def get_wallet_balances():
                 w.get("icon"),
                 w.get("color"),
                 bool(w.get("is_default", False)),
+                bool(w.get("archived", False)),
             )
             for w in wallets
         ]
+        # 封存不會讓錢消失（概覽照算），還有餘額就要列出來，清空了才隱藏
+        result = [e for e in result if not e["archived"] or _has_money(e["balance"])]
         # 未分類：舊資料／尚未指定錢包的記錄，一律附加方便使用者核對總額
         result.append(build(None, "未分類"))
 
@@ -291,9 +298,7 @@ def get_wallet_location_summary():
         user_oid = ObjectId(request.user_id)
 
         wallets = list(
-            db.wallets_collection.find(
-                {"user_id": user_oid, "archived": {"$ne": True}}
-            ).sort("created_at", 1)
+            db.wallets_collection.find({"user_id": user_oid}).sort("created_at", 1)
         )
 
         # buckets[(wallet_key, location)] = {income, expense, transfer_in, transfer_out}
@@ -371,7 +376,9 @@ def get_wallet_location_summary():
                 return 0.0
             return b["income"] - b["expense"] + b["transfer_in"] - b["transfer_out"]
 
-        def wallet_entry(wallet_key, name, icon=None, color=None, is_default=False):
+        def wallet_entry(
+            wallet_key, name, icon=None, color=None, is_default=False, archived=False
+        ):
             locations = {
                 loc: {"balance": location_balance(wallet_key, loc)}
                 for loc in ("bank", "cash")
@@ -386,6 +393,7 @@ def get_wallet_location_summary():
                 "icon": icon,
                 "color": color,
                 "is_default": is_default,
+                "archived": archived,
                 "locations": locations,
                 "unclassified_balance": unclassified_balance,
                 "total_balance": total_balance,
@@ -398,8 +406,19 @@ def get_wallet_location_summary():
                 w.get("icon"),
                 w.get("color"),
                 bool(w.get("is_default", False)),
+                bool(w.get("archived", False)),
             )
             for w in wallets
+        ]
+        # 總額為零但某個位置非零也要留著，否則銀行／現金總計會對不上
+        result = [
+            e
+            for e in result
+            if not e["archived"]
+            or _has_money(
+                e["unclassified_balance"],
+                *(v["balance"] for v in e["locations"].values()),
+            )
         ]
         result.append(wallet_entry(None, "未分類"))
 

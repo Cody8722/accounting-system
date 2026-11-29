@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.21.3';
-export const RELEASE_NOTE = '修正：封存錢包後其記錄改為唯讀，刪除被拒時會顯示原因';
+export const APP_VERSION = '1.21.4';
+export const RELEASE_NOTE = '修正：封存的錢包還有餘額時，會列在錢包餘額與總計裡';

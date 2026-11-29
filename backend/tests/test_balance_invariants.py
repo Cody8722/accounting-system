@@ -6,7 +6,7 @@
 - 錢包餘額 GET /admin/api/wallets/balances
 - 概覽     GET /admin/api/stats/overview 的 cash_balance
 
-這裡只涵蓋「記錄都帶位置、錢包都未封存」的操作路徑。
+這裡只涵蓋「記錄都帶位置」的操作路徑。
 """
 
 from datetime import datetime
@@ -159,6 +159,76 @@ def test_edit_amount_location_and_wallet(client, auth_headers):
         )
         assert res.status_code == 200, (change, res.get_json())
         assert_balances_consistent(client, auth_headers, 1500)
+
+
+def _archive(client, headers, wallet_id):
+    res = client.delete(f"/admin/api/wallets/{wallet_id}", headers=headers)
+    assert res.status_code == 200, res.get_json()
+
+
+def _entries(client, headers, wallet_id):
+    """回傳兩個錢包端點裡屬於這個錢包的項目（不在清單中則為 None）。"""
+    balances = _get(client, headers, "/admin/api/wallets/balances")
+    summary = _get(client, headers, "/admin/api/wallets/location-summary")
+    return (
+        next((w for w in balances if w["wallet_id"] == wallet_id), None),
+        next((w for w in summary["wallets"] if w["wallet_id"] == wallet_id), None),
+    )
+
+
+def test_archived_wallet_with_money_still_counts(client, auth_headers):
+    """封存不會讓錢消失：概覽有算，兩個錢包端點也要列出來。"""
+    a = _wallet(client, auth_headers, "甲")
+    _income(client, auth_headers, 1000, "bank", a)
+    _archive(client, auth_headers, a)
+
+    assert_balances_consistent(client, auth_headers, 1000)
+    balance, location = _entries(client, auth_headers, a)
+    assert balance["archived"] is True
+    assert location["archived"] is True
+
+
+def test_archived_empty_wallet_is_hidden(client, auth_headers):
+    a = _wallet(client, auth_headers, "甲")
+    _income(client, auth_headers, 0.1, "cash", a)
+    _income(client, auth_headers, 0.2, "cash", a)
+    _expense(client, auth_headers, 0.3, a)  # 餘額殘留 5.6e-17，空錢包不能因此冒出來
+    _archive(client, auth_headers, a)
+
+    assert_balances_consistent(client, auth_headers, 0)
+    assert _entries(client, auth_headers, a) == (None, None)
+
+
+def test_archived_wallet_zero_total_but_locations_not_zero(client, auth_headers):
+    """總額為零但銀行 −、現金 +：位置總計要靠它才正確，位置端點必須列出。"""
+    a = _wallet(client, auth_headers, "甲")
+    _post(
+        client,
+        auth_headers,
+        f"{ACCOUNTING}/records/transfer",
+        {
+            "wallet_id": a,
+            "from_location": "bank",
+            "to_location": "cash",
+            "amount": 500,
+            "date": _today(),
+            "confirm_negative": True,
+        },
+    )
+    _archive(client, auth_headers, a)
+
+    summary = _get(client, auth_headers, "/admin/api/wallets/location-summary")
+    assert summary["location_totals"] == {"bank": -500, "cash": 500}
+    _, location = _entries(client, auth_headers, a)
+    assert location["archived"] is True
+
+
+def test_active_wallets_are_marked_not_archived(client, auth_headers):
+    a = _wallet(client, auth_headers, "甲")
+    balance, location = _entries(client, auth_headers, a)
+
+    assert balance["archived"] is False
+    assert location["archived"] is False
 
 
 def test_delete_records(client, auth_headers):
