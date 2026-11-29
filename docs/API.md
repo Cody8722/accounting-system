@@ -1212,11 +1212,15 @@ GET /admin/api/accounting/comparison?period=week
   "type": "expense",
   "category": "居住",
   "day_of_month": 5,
-  "description": "每月房租"
+  "description": "每月房租",
+  "wallet_id": "65d9f8a7b4c3d2e1a0b9c8d7",
+  "location": "bank"
 }
 ```
 
 **欄位驗證**:
+- `wallet_id`：選填，需為自己的未封存錢包；`null` 代表未分類
+- `location`：選填，`bank` 或 `cash`；未指定時套用會扣（入）銀行
 - `name`：必填，1-50 字元
 - `amount`：必填，正數
 - `type`：`income` 或 `expense`
@@ -1233,7 +1237,7 @@ GET /admin/api/accounting/comparison?period=week
 
 **端點**: `PUT /admin/api/recurring/<id>`
 
-請求體格式同新增，所有欄位均需提供。
+請求體格式同新增，所有欄位均需提供；`wallet_id`、`location` 例外，沒帶就保留原值。
 
 **回應 (200)**:
 ```json
@@ -1253,7 +1257,7 @@ GET /admin/api/accounting/comparison?period=week
 
 **端點**: `POST /admin/api/recurring/<id>/apply`
 
-**說明**: 依定期項目設定的日期，在當月建立一筆實際記帳記錄。若 `day_of_month` 超出當月天數（如 31 日在二月），自動調整至月底。
+**說明**: 依定期項目設定的日期，在當月建立一筆實際記帳記錄。若 `day_of_month` 超出當月天數（如 31 日在二月），自動調整至月底。記錄寫入項目指定的 `wallet_id` 與 `location`（未指定位置時為 `bank`）；直接扣款，不做現金不足提領確認。同一個月只能套用一次（重複回 409）；指定的錢包已封存回 400，且不佔用本月次數。
 
 **回應 (201)**:
 ```json

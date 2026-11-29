@@ -9,7 +9,7 @@ import { escapeHtml, showToast, showConfirm, fmtMoney, monthStr } from './utils.
 import { getThemePref, setThemePref } from './theme.js';
 import { logout, changePassword, deleteAccount } from './auth.js';
 import { monthRange, emit } from './store.js';
-import { openWalletManager } from './wallet.js';
+import { openWalletManager, fetchWallets, walletsCache, walletMeta, walletChipsHtml, locationChipsHtml, LOCATION_META } from './wallet.js';
 import { isOnline } from './offline.js';
 import { fetchPhotoGallery, fetchPhotoUrl, openPhotoLightbox } from './photos.js';
 import { openEditById } from './ledger.js';
@@ -116,11 +116,14 @@ async function openRecurring() {
   async function refresh() {
     let items;
     try { items = await apiJson('/admin/api/recurring'); } catch (e) { ov.querySelector('[data-el="body"]').innerHTML = `<div style="color:var(--expense)">${escapeHtml(e.message)}</div>`; return; }
+    await fetchWallets().catch(() => {}); // 清單要顯示錢包名稱；抓不到不擋清單
+    // 沒指定位置的舊項目，後端套用時扣銀行，這裡照樣顯示
+    const target = (it) => `${it.wallet_id ? (walletMeta(it.wallet_id)?.name || '已封存錢包') : '未分類'}・${(LOCATION_META[it.location] || LOCATION_META.bank).label}`;
     ov.querySelector('[data-el="body"]').innerHTML = `
       <div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-emphasis)">
         ${items.length ? items.map((it) => `
           <div class="list-row">
-            <div style="flex:1"><div style="font-weight:500;font-size:var(--text-emphasis);color:var(--text)">${escapeHtml(it.name)}</div><div style="font-size:var(--text-base);color:var(--muted2)">每月 ${it.day_of_month} 號 · ${escapeHtml(it.category)}</div></div>
+            <div style="flex:1"><div style="font-weight:500;font-size:var(--text-emphasis);color:var(--text)">${escapeHtml(it.name)}</div><div style="font-size:var(--text-base);color:var(--muted2)">每月 ${it.day_of_month} 號 · ${escapeHtml(it.category)}</div><div style="font-size:11px;color:var(--faint)">${escapeHtml(target(it))}</div></div>
             <span class="mono" style="color:${it.type === 'income' ? 'var(--income)' : 'var(--text)'};font-size:var(--text-emphasis)">${it.type === 'income' ? '+' : '−'}${fmtMoney(it.amount)}</span>
             <button class="icon-btn" data-apply="${it._id}" title="立即記一筆" style="background:var(--accent-soft)"><i class="ti ti-player-play" style="color:var(--accent)"></i></button>
             <button class="icon-btn" data-del="${it._id}"><i class="ti ti-trash" style="color:var(--expense)"></i></button>
@@ -134,7 +137,10 @@ async function openRecurring() {
     ov.querySelectorAll('[data-apply]').forEach((b) => b.onclick = async () => {
       try { await apiJson(`/admin/api/recurring/${b.dataset.apply}/apply`, { method: 'POST' }); showToast('已記一筆', 'success'); emit('records:changed'); } catch (e) { showToast(e.message, 'error'); }
     });
-    ov.querySelector('[data-add]').onclick = () => openRecurForm(refresh);
+    ov.querySelector('[data-add]').onclick = async () => {
+      await fetchWallets().catch(() => {});
+      openRecurForm(refresh);
+    };
   }
   refresh();
 }
@@ -147,9 +153,28 @@ function openRecurForm(onSaved) {
     <div class="segment" data-el="type" style="margin-bottom:10px"><button data-t="expense" class="active">支出</button><button data-t="income">收入</button></div>
     <select data-el="category" class="field" style="margin-bottom:10px">${leaves.map((l) => `<option>${escapeHtml(l)}</option>`).join('')}</select>
     <label style="font-size:13px;color:var(--muted2)">每月幾號</label>
-    <input data-el="day" type="number" min="1" max="31" class="field mono" style="margin:var(--space-2xs) 0 var(--space-lg)" value="1">
+    <input data-el="day" type="number" min="1" max="31" class="field mono" style="margin:var(--space-2xs) 0 var(--space-base)" value="1">
+    <label style="font-size:13px;color:var(--muted2)">錢包</label>
+    <div data-el="walletArea" style="display:flex;flex-wrap:wrap;gap:var(--space-xs);margin:var(--space-2xs) 0 var(--space-base)"></div>
+    <label style="font-size:13px;color:var(--muted2)">位置（套用時從這裡扣款或入帳）</label>
+    <div data-el="locationArea" style="display:flex;gap:var(--space-xs);margin:var(--space-2xs) 0 var(--space-lg)"></div>
     <button class="btn-primary" data-save="1" style="width:100%">新增</button>`);
   let type = 'expense';
+  let walletId = walletsCache().find((w) => w.is_default)?.id || null;
+  let location = 'bank';
+  const renderTarget = () => {
+    ov.querySelector('[data-el="walletArea"]').innerHTML = walletChipsHtml(walletId);
+    ov.querySelector('[data-el="locationArea"]').innerHTML = locationChipsHtml(location);
+  };
+  renderTarget();
+  ov.querySelector('[data-el="walletArea"]').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wallet]'); if (!b) return;
+    walletId = b.dataset.wallet || null; renderTarget();
+  });
+  ov.querySelector('[data-el="locationArea"]').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-location]'); if (!b) return;
+    location = b.dataset.location; renderTarget();
+  });
   ov.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { type = b.dataset.t; ov.querySelectorAll('[data-t]').forEach((x) => x.classList.toggle('active', x === b)); });
   ov.querySelector('[data-save]').onclick = async () => {
     const body = {
@@ -157,6 +182,8 @@ function openRecurForm(onSaved) {
       amount: parseFloat(ov.querySelector('[data-el="amount"]').value),
       type, category: ov.querySelector('[data-el="category"]').value,
       day_of_month: parseInt(ov.querySelector('[data-el="day"]').value, 10) || 1,
+      wallet_id: walletId,
+      location,
     };
     if (!body.name || !body.amount) { showToast('請填名稱與金額', 'warning'); return; }
     try { await apiJson('/admin/api/recurring', { method: 'POST', body: JSON.stringify(body) }); showToast('已新增', 'success'); ov.remove(); onSaved(); } catch (e) { showToast(e.message, 'error'); }

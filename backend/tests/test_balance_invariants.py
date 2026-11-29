@@ -12,6 +12,9 @@
 from datetime import datetime
 
 import pytest
+from bson import ObjectId
+
+import db as db_module
 
 ACCOUNTING = "/admin/api/accounting"
 
@@ -244,3 +247,125 @@ def test_delete_records(client, auth_headers):
     res = client.delete(f"{ACCOUNTING}/records/{income_id}", headers=auth_headers)
     assert res.status_code == 200, res.get_json()
     assert_balances_consistent(client, auth_headers, 0)
+
+
+# ---------------------------------------------------------------------------
+# 定期項目：套用後的記錄要落在指定的錢包與位置
+# ---------------------------------------------------------------------------
+
+RECURRING = "/admin/api/recurring"
+
+
+def _recurring(client, headers, **extra):
+    body = {"name": "管理費", "amount": 8000, "type": "expense", **extra}
+    return _post(client, headers, RECURRING, body)["id"]
+
+
+def _apply(client, headers, item_id, expected=201):
+    return _post(client, headers, f"{RECURRING}/{item_id}/apply", None, expected)
+
+
+def _record(client, headers, record_id):
+    return _get(client, headers, f"{ACCOUNTING}/records/{record_id}")
+
+
+def _location_totals(client, headers):
+    return _get(client, headers, "/admin/api/wallets/location-summary")[
+        "location_totals"
+    ]
+
+
+@pytest.mark.parametrize("location", ["bank", "cash"])
+def test_recurring_deducts_from_chosen_wallet_and_location(
+    client, auth_headers, location
+):
+    a = _wallet(client, auth_headers, "甲")
+    _income(client, auth_headers, 10000, location, a)
+    item = _recurring(client, auth_headers, wallet_id=a, location=location)
+
+    record = _record(client, auth_headers, _apply(client, auth_headers, item)["id"])
+
+    assert record["wallet_id"] == {"$oid": a}
+    assert record["location"] == location
+    assert _location_totals(client, auth_headers)[location] == 2000
+    assert_balances_consistent(client, auth_headers, 2000)
+
+
+def test_recurring_without_location_uses_bank(client, auth_headers):
+    """沒帶新欄位的舊用法／舊資料：扣未分類錢包的銀行，三邊仍要一致。"""
+    _income(client, auth_headers, 10000, "bank")
+    item = _recurring(client, auth_headers)
+    db_module.recurring_collection.update_one(
+        {"_id": ObjectId(item)}, {"$unset": {"wallet_id": "", "location": ""}}
+    )
+
+    record = _record(client, auth_headers, _apply(client, auth_headers, item)["id"])
+
+    assert record["wallet_id"] is None
+    assert record["location"] == "bank"
+    assert_balances_consistent(client, auth_headers, 2000)
+
+
+def test_recurring_list_returns_wallet_and_location(client, auth_headers):
+    a = _wallet(client, auth_headers, "甲")
+    _recurring(client, auth_headers, wallet_id=a, location="cash")
+
+    (item,) = _get(client, auth_headers, RECURRING)
+
+    assert (item["wallet_id"], item["location"]) == (a, "cash")
+
+
+def test_recurring_update_keeps_wallet_and_location_when_omitted(client, auth_headers):
+    """舊版前端更新時不會帶新欄位，不能因此被清掉。"""
+    a = _wallet(client, auth_headers, "甲")
+    item = _recurring(client, auth_headers, wallet_id=a, location="cash")
+    body = {"name": "管理費", "amount": 9000, "type": "expense"}
+
+    res = client.put(f"{RECURRING}/{item}", json=body, headers=auth_headers)
+    assert res.status_code == 200, res.get_json()
+    (kept,) = _get(client, auth_headers, RECURRING)
+    assert (kept["wallet_id"], kept["location"]) == (a, "cash")
+
+    res = client.put(
+        f"{RECURRING}/{item}",
+        json={**body, "wallet_id": None, "location": "bank"},
+        headers=auth_headers,
+    )
+    assert res.status_code == 200, res.get_json()
+    (changed,) = _get(client, auth_headers, RECURRING)
+    assert (changed["wallet_id"], changed["location"]) == (None, "bank")
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"location": "pocket"},
+        {"wallet_id": "not-an-id"},
+        {"wallet_id": "0123456789abcdef01234567"},  # 不存在或不是自己的
+    ],
+)
+def test_recurring_rejects_bad_wallet_or_location(client, auth_headers, bad):
+    body = {"name": "管理費", "amount": 8000, "type": "expense", **bad}
+    _post(client, auth_headers, RECURRING, body, expected=400)
+
+    item = _recurring(client, auth_headers)
+    res = client.put(f"{RECURRING}/{item}", json=body, headers=auth_headers)
+    assert res.status_code == 400, res.get_json()
+
+
+def test_recurring_apply_rejects_archived_wallet_without_using_up_month(
+    client, auth_headers
+):
+    a = _wallet(client, auth_headers, "甲")
+    item = _recurring(client, auth_headers, wallet_id=a, location="bank")
+    _archive(client, auth_headers, a)
+
+    body = _apply(client, auth_headers, item, expected=400)
+    assert "封存" in body["error"]
+    assert_balances_consistent(client, auth_headers, 0)
+
+    res = client.put(
+        f"/admin/api/wallets/{a}", json={"archived": False}, headers=auth_headers
+    )
+    assert res.status_code == 200, res.get_json()
+    _apply(client, auth_headers, item)

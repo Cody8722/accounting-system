@@ -391,7 +391,8 @@ async function finishSave(amount, hadSplit = false, recordId = null) {
     const day = Number(date.slice(8, 10)) || 1;
     await apiJson('/admin/api/recurring', {
       method: 'POST',
-      body: JSON.stringify({ name: note || category, amount, type, category, day_of_month: day, description: `${recurSummary()}${note ? '・' + note : ''}` }),
+      // 支出一律扣銀行：手動支出的「現金」不足時會先請使用者確認提領，定期套用沒有這一步，沿用會讓現金默默變負
+      body: JSON.stringify({ name: note || category, amount, type, category, day_of_month: day, description: `${recurSummary()}${note ? '・' + note : ''}`, wallet_id: walletId, location: type === 'income' ? location : 'bank' }),
     }).catch(() => {});
   }
   showToast(hadSplit ? '已記一筆（含受限資金）' : '已記一筆', 'success');

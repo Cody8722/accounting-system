@@ -22,9 +22,18 @@ from extensions import (
     limiter,
     require_auth,
     validate_amount,
+    validate_location,
+)
+from routes.records import (
+    ARCHIVED_WALLET_MSG,
+    _record_wallet_archived,
+    _resolve_wallet_id,
 )
 
 logger = logging.getLogger(__name__)
+
+# 沒指定位置的定期項目（含舊資料）扣銀行：記錄一定要有位置，銀行＋現金才對得上總額
+DEFAULT_RECURRING_LOCATION = "bank"
 
 bp = Blueprint("recurring", __name__)
 
@@ -58,14 +67,31 @@ def _validate_recurring_data(data):
 
     description = str(data.get("description", "")).strip()[:200]
 
-    return {
+    fields = {
         "name": name,
         "amount": round(amount, 2),
         "type": type_,
         "category": category,
         "day_of_month": day,
         "description": description,
-    }, None
+    }
+
+    # 錢包與位置是選填：沒帶就不放進 fields，更新時才不會把原值清掉
+    if "wallet_id" in data:
+        valid, wallet_id = _resolve_wallet_id(
+            data["wallet_id"], ObjectId(request.user_id)
+        )
+        if not valid:
+            return None, (jsonify({"error": wallet_id}), 400)
+        fields["wallet_id"] = wallet_id
+
+    if "location" in data:
+        valid, location = validate_location(data["location"])
+        if not valid:
+            return None, (jsonify({"error": location}), 400)
+        fields["location"] = location
+
+    return fields, None
 
 
 @bp.route("/admin/api/recurring", methods=["GET"])
@@ -83,6 +109,8 @@ def get_recurring():
         for item in items:
             item["_id"] = str(item["_id"])
             item["user_id"] = str(item["user_id"])
+            if item.get("wallet_id"):
+                item["wallet_id"] = str(item["wallet_id"])
             if "created_at" in item:
                 item["created_at"] = item["created_at"].isoformat()
         return jsonify(items), 200
@@ -112,6 +140,8 @@ def create_recurring():
             "category": fields["category"],
             "day_of_month": fields["day_of_month"],
             "description": fields["description"],
+            "wallet_id": fields.get("wallet_id"),
+            "location": fields.get("location"),
             "created_at": datetime.now(),
             "updated_at": datetime.now(),
         }
@@ -170,17 +200,7 @@ def update_recurring(item_id):
 
         result = db.recurring_collection.update_one(
             {"_id": oid, "user_id": ObjectId(request.user_id)},
-            {
-                "$set": {
-                    "name": fields["name"],
-                    "amount": fields["amount"],
-                    "type": fields["type"],
-                    "category": fields["category"],
-                    "day_of_month": fields["day_of_month"],
-                    "description": fields["description"],
-                    "updated_at": datetime.now(),
-                }
-            },
+            {"$set": {**fields, "updated_at": datetime.now()}},
         )
         if result.matched_count == 0:
             return jsonify({"error": "找不到項目"}), 404
@@ -210,6 +230,12 @@ def apply_recurring(item_id):
         today_dt = datetime.now()
         this_month = today_dt.strftime("%Y-%m")
 
+        target = db.recurring_collection.find_one({"_id": oid, "user_id": user_oid})
+        if not target:
+            return jsonify({"error": "找不到項目"}), 404
+        if _record_wallet_archived(target, user_oid):
+            return jsonify({"error": ARCHIVED_WALLET_MSG}), 400
+
         # 原子占位：同一個月只能套用一次（連按兩次不會產生兩筆）。
         # 舊資料沒有 last_applied_month，視為本月尚未套用。
         item = db.recurring_collection.find_one_and_update(
@@ -222,9 +248,6 @@ def apply_recurring(item_id):
             return_document=ReturnDocument.BEFORE,
         )
         if not item:
-            exists = db.recurring_collection.find_one({"_id": oid, "user_id": user_oid})
-            if not exists:
-                return jsonify({"error": "找不到項目"}), 404
             return jsonify({"error": "本月已套用過這個定期項目"}), 409
 
         previous_month = item.get("last_applied_month")
@@ -239,6 +262,8 @@ def apply_recurring(item_id):
             "category": item["category"],
             "description": item.get("description") or item["name"],
             "date": record_date,
+            "wallet_id": item.get("wallet_id"),
+            "location": item.get("location") or DEFAULT_RECURRING_LOCATION,
             "photos": [],
             "created_at": datetime.now(),
             "updated_at": datetime.now(),
