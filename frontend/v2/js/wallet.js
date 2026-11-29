@@ -76,7 +76,7 @@ export async function walletBalanceStripHtml() {
   if (balances.length === 1 && balances[0].wallet_id === null) return '';
 
   const card = (b) => `<div class="wallet-pill">
-      <div class="wallet-pill-name"><i class="ti ${b.icon || 'ti-tag'}"></i>${escapeHtml(b.name)}</div>
+      <div class="wallet-pill-name"><i class="ti ${b.archived ? 'ti-archive' : b.icon || 'ti-tag'}"></i>${escapeHtml(b.name)}${b.archived ? '（已封存）' : ''}</div>
       <div class="wallet-pill-amt mono" style="color:${b.balance >= 0 ? 'var(--income)' : 'var(--expense)'}">${b.balance >= 0 ? '' : '−'}${fmtMoney(Math.abs(b.balance))}</div>
     </div>`;
   return `<div class="wallet-strip noscroll">${balances.map(card).join('')}</div>`;
@@ -89,11 +89,13 @@ function walletRowHtml(w, locEntry) {
   const bankBal = locEntry ? locEntry.locations.bank.balance : 0;
   const cashBal = locEntry ? locEntry.locations.cash.balance : 0;
   if (w.archived) {
+    // 清空的封存錢包不在餘額清單裡（locEntry 不存在），只顯示「已封存」
+    const left = locEntry ? ` · 餘額 ${bal >= 0 ? '' : '−'}NT$ ${fmtMoney(Math.abs(bal))}` : '';
     return `<div class="list-row" data-wallet-row="${w.id}">
       <div class="cat-icon" style="width:34px;height:34px;background:var(--fill)"><i class="ti ${w.icon || 'ti-tag'}" style="color:var(--faint)"></i></div>
       <div style="flex:1;min-width:0">
         <span style="font-weight:500;font-size:var(--text-emphasis);color:var(--muted)">${escapeHtml(w.name)}</span>
-        <div style="font-size:var(--text-base);color:var(--faint)">已封存</div>
+        <div style="font-size:var(--text-base);color:var(--faint)">已封存${left}</div>
       </div>
       <button class="icon-btn" data-restore-wallet="${w.id}" title="還原"><i class="ti ti-arrow-back-up" style="color:var(--accent)"></i></button>
     </div>`;
@@ -264,6 +266,10 @@ export async function openWalletManager() {
           <div class="mono" style="font-size:var(--text-lg);font-weight:500;color:var(--text)">NT$ ${fmtMoney(summary.location_totals.cash)}</div>
         </div>
       </div>` : '';
+    // 封存列預設收起，總計卻含它們的餘額；不說明的話看起來會像對不上
+    const archivedNote = summary && summary.wallets.some((e) => e.archived)
+      ? '<div style="font-size:11px;color:var(--faint);margin:calc(-1 * var(--space-2xs)) 0 var(--space-emphasis)">總計包含已封存錢包的餘額</div>'
+      : '';
 
     // 受限資金：只有存在還鎖著的項目才顯示這張卡片，平常不佔畫面
     const restrictedSection = restricted && restricted.items.length ? `
@@ -277,6 +283,7 @@ export async function openWalletManager() {
 
     body.innerHTML = `
       ${totalsBar}
+      ${archivedNote}
       ${restrictedSection}
       <div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-emphasis)">
         ${wallets.length ? wallets.map((w) => walletRowHtml(w, locMap[w.id])).join('') : '<div style="text-align:center;color:var(--muted2);padding:var(--space-xl)">尚無錢包，新增一個開始分類記帳資金來源</div>'}

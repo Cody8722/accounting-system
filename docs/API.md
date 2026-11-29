@@ -705,7 +705,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
 
 **端點**: `GET /admin/api/wallets/balances`
 
-**描述**: 回傳每個（未封存）錢包的收入、支出、餘額，並額外附加一筆 `wallet_id: null` 的「未分類」桶（涵蓋舊資料或尚未指定錢包的記錄），方便使用者核對總額。
+**描述**: 回傳每個未封存錢包（以及餘額不為零的已封存錢包，`archived: true`）的收入、支出、餘額，並額外附加一筆 `wallet_id: null` 的「未分類」桶（涵蓋舊資料或尚未指定錢包的記錄），方便使用者核對總額。
 
 **回應 (200)**:
 ```json
@@ -716,6 +716,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
     "icon": "💰",
     "color": "#2563EB",
     "is_default": true,
+    "archived": false,
     "income": 50000.0,
     "expense": 32500.0,
     "balance": 17500.0
@@ -726,6 +727,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
     "icon": null,
     "color": null,
     "is_default": false,
+    "archived": false,
     "income": 0.0,
     "expense": 0.0,
     "balance": 0.0
@@ -741,7 +743,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
 
 **端點**: `GET /admin/api/wallets/location-summary`
 
-**描述**: 同時回傳每個帳戶在「銀行」「現金」兩個位置的餘額（收入 − 支出 + 轉入 − 轉出），以及跨帳戶的位置總計，供統計頁面顯示銀行/現金維度使用。
+**描述**: 同時回傳每個帳戶在「銀行」「現金」兩個位置的餘額（收入 − 支出 + 轉入 − 轉出），以及跨帳戶的位置總計，供統計頁面顯示銀行/現金維度使用。已封存錢包只要任一位置餘額不為零就會列出（`archived: true`），並計入位置總計。
 
 **回應 (200)**:
 ```json
@@ -753,6 +755,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
       "icon": "💰",
       "color": "#2563EB",
       "is_default": true,
+      "archived": false,
       "locations": {
         "bank": { "balance": 42000.0 },
         "cash": { "balance": 3500.0 }
@@ -766,6 +769,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
       "icon": null,
       "color": null,
       "is_default": false,
+      "archived": false,
       "locations": {
         "bank": { "balance": 0.0 },
         "cash": { "balance": 0.0 }
