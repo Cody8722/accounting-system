@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 bp = Blueprint("wallets", __name__)
 
 MAX_META_LENGTH = 40  # icon / color 等輔助欄位的長度上限
+EDITABLE_FIELDS = ("name", "icon", "color", "is_default")  # 封存中不可修改的欄位
 
 
 def _clean_meta(value):
@@ -142,6 +143,11 @@ def update_wallet(wallet_id):
         data = request.get_json(silent=True)
         if not data:
             return jsonify({"error": "無效的請求資料"}), 400
+
+        # 封存帳戶唯讀：除非這次同時取消封存，否則不接受其他修改
+        stays_archived = existing.get("archived") and data.get("archived", True)
+        if stays_archived and any(k in data for k in EDITABLE_FIELDS):
+            return jsonify({"error": "此帳戶已封存，無法修改，請先取消封存"}), 400
 
         update_fields = {}
 

@@ -1240,7 +1240,13 @@ class TestStatsCacheInvalidation:
         )
         assert response.status_code == 200
         data = response.get_json()
-        assert "total_income" in data or "income" in data or isinstance(data, dict)
+        assert {"total_income", "total_expense", "balance", "category_stats"} <= set(
+            data
+        )
+        assert data["balance"] == pytest.approx(
+            data["total_income"] - data["total_expense"]
+        )
+        assert isinstance(data["category_stats"], list)
 
     def test_stats_cache_same_data_twice(self, client, auth_headers):
         """連續兩次 GET /stats 應回傳相同資料"""

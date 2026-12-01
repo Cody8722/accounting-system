@@ -304,6 +304,62 @@ class TestUpdateWallet:
 
 
 # ---------------------------------------------------------------------------
+# TestUpdateArchivedWallet（封存帳戶唯讀：只能取消封存）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.integration
+class TestUpdateArchivedWallet:
+    def _archive(self, client, auth_headers, wallet_id):
+        r = client.delete(f"/admin/api/wallets/{wallet_id}", headers=auth_headers)
+        assert r.status_code == 200
+
+    def _find(self, client, auth_headers, wallet_id):
+        items = client.get(
+            "/admin/api/wallets?show_archived=true", headers=auth_headers
+        ).get_json()
+        return next(w for w in items if w["id"] == wallet_id)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"name": "改名"},
+            {"icon": "ti-home"},
+            {"color": "#abcdef"},
+            {"is_default": True},
+            {"archived": True, "name": "改名"},
+        ],
+    )
+    def test_edit_rejected_and_wallet_unchanged(
+        self, client, auth_headers, created_wallet_id, payload
+    ):
+        self._archive(client, auth_headers, created_wallet_id)
+        before = self._find(client, auth_headers, created_wallet_id)
+        r = client.put(
+            f"/admin/api/wallets/{created_wallet_id}",
+            json=payload,
+            headers=auth_headers,
+        )
+        assert r.status_code == 400
+        assert "封存" in r.get_json()["error"]
+        assert self._find(client, auth_headers, created_wallet_id) == before
+
+    @pytest.mark.parametrize("archived", [True, False])
+    def test_archived_flag_alone_still_allowed(
+        self, client, auth_headers, created_wallet_id, archived
+    ):
+        self._archive(client, auth_headers, created_wallet_id)
+        r = client.put(
+            f"/admin/api/wallets/{created_wallet_id}",
+            json={"archived": archived},
+            headers=auth_headers,
+        )
+        assert r.status_code == 200
+        found = self._find(client, auth_headers, created_wallet_id)
+        assert found["archived"] is archived
+
+
+# ---------------------------------------------------------------------------
 # TestArchiveWallet (DELETE = 封存，不是硬刪除)
 # ---------------------------------------------------------------------------
 
