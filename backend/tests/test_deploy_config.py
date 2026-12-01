@@ -56,3 +56,18 @@ def test_two_nginx_configs_differ_only_in_the_proxy_target():
         for line in _directives("nginx.conf")
     ]
     assert _directives("nginx.test.conf") == expected
+
+
+def test_test_backend_cannot_send_mail():
+    # 測試庫會放從正式庫複製來的真實帳號，測試版寄得出信就可能寄給本人。
+    # 空的環境變數會蓋過 backend/.env 裡的值(load_dotenv 預設不覆寫已存在的變數)。
+    environment = re.findall(
+        r"^\s*- (SMTP_USERNAME|SMTP_PASSWORD)=(.*)$",
+        _read("docker-compose.test.yml"),
+        re.M,
+    )
+    assert sorted(environment) == [("SMTP_PASSWORD", ""), ("SMTP_USERNAME", "")]
+
+
+def test_production_compose_does_not_blank_mail_settings():
+    assert "SMTP_USERNAME=\n" not in _read("docker-compose.yml").replace("\r\n", "\n")
