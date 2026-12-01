@@ -268,6 +268,74 @@ class TestExpenseAutoLocation:
 
 
 @pytest.mark.integration
+class TestBalanceFloatPrecision:
+    """100.1 + 200.2 加總成 300.29999999999995，不能因此判定不夠付 300.3。"""
+
+    def _deposit(self, client, auth_headers, wallet_id, location, *amounts):
+        for amount in amounts:
+            r = client.post(
+                "/admin/api/accounting/records",
+                json=_income(amount, wallet_id, location=location),
+                headers=auth_headers,
+            )
+            assert r.status_code == 201
+
+    def test_exact_cash_expense_needs_no_withdrawal(
+        self, client, auth_headers, wallet_a
+    ):
+        self._deposit(client, auth_headers, wallet_a, "cash", 100.1, 200.2)
+        r = client.post(
+            "/admin/api/accounting/records",
+            json=_expense(300.3, wallet_a),
+            headers=auth_headers,
+        )
+        assert r.status_code == 201
+        record = db_module.accounting_records_collection.find_one(
+            {"_id": ObjectId(r.get_json()["id"])}
+        )
+        assert record["location"] == "cash"
+        assert record["source_transfer_id"] is None
+
+    def test_one_cent_short_still_asks_for_withdrawal(
+        self, client, auth_headers, wallet_a
+    ):
+        self._deposit(client, auth_headers, wallet_a, "cash", 300.29)
+        r = client.post(
+            "/admin/api/accounting/records",
+            json=_expense(300.3, wallet_a),
+            headers=auth_headers,
+        )
+        assert r.status_code == 409
+        assert r.get_json()["deficit"] == 0.01
+        assert r.get_json()["withdrawal_amount"] == 1000
+
+    def test_exact_thousand_deficit_is_not_rounded_up_twice(
+        self, client, auth_headers, wallet_a
+    ):
+        # 1024.14 - (0.1 + 24.04) 在浮點數是 1000.0000000000001，不能因此提領 2000
+        self._deposit(client, auth_headers, wallet_a, "cash", 0.1, 24.04)
+        r = client.post(
+            "/admin/api/accounting/records",
+            json=_expense(1024.14, wallet_a),
+            headers=auth_headers,
+        )
+        assert r.status_code == 409
+        assert r.get_json()["deficit"] == 1000
+        assert r.get_json()["withdrawal_amount"] == 1000
+
+    def test_exact_balance_transfer_needs_no_confirm(
+        self, client, auth_headers, wallet_a
+    ):
+        self._deposit(client, auth_headers, wallet_a, "bank", 100.1, 200.2)
+        r = client.post(
+            "/admin/api/accounting/records/transfer",
+            json=_transfer(wallet_a, "bank", "cash", 300.3),
+            headers=auth_headers,
+        )
+        assert r.status_code == 201
+
+
+@pytest.mark.integration
 class TestTransferEndpoint:
     def test_manual_transfer_succeeds(self, client, auth_headers, wallet_a):
         r = client.post(

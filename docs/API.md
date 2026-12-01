@@ -649,7 +649,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
 
 **端點**: `PUT /admin/api/wallets/{wallet_id}`
 
-**描述**: 可改名、換圖示/顏色、設為預設、封存或還原。所有欄位皆為可選，只需傳送要修改的欄位。
+**描述**: 可改名、換圖示/顏色、設為預設、封存或還原。所有欄位皆為可選，只需傳送要修改的欄位。已封存的錢包是唯讀的：除非同一個請求帶 `archived: false`（取消封存），否則帶 `name`／`icon`／`color`／`is_default` 會回 400「此帳戶已封存，無法修改，請先取消封存」。
 
 **請求體範例**:
 ```json
