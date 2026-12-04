@@ -19,6 +19,9 @@ services:
       - PORT=8080
       - TESTING=false
       - PHOTO_STORAGE_PATH=/data/photos
+      # 測試版不寄信：測試庫會放從正式庫複製來的真實帳號。空值會蓋過 backend/.env(load_dotenv 不覆寫已存在的變數)
+      - SMTP_USERNAME=
+      - SMTP_PASSWORD=
     volumes:
       - ./backend:/app
       - /tank/docker-data/accounting-photos/test:/data/photos
