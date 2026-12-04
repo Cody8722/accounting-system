@@ -108,6 +108,9 @@
   category: String,    // 分類（最多 30 字元，預設「其他」）
   day_of_month: Number,// 每月幾號（1-31，超出月份天數自動調整）
   description: String, // 說明（可為空，最多 200 字元）
+  wallet_id: ObjectId, // 套用時使用的錢包；null 或缺欄位 = 未分類
+  location: String,    // 'bank' 或 'cash'；null 或缺欄位時套用視為 'bank'
+  last_applied_month: String, // 'YYYY-MM'，同月只能套用一次；舊資料可能沒有
   created_at: DateTime
 }
 ```

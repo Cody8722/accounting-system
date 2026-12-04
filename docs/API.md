@@ -649,7 +649,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
 
 **端點**: `PUT /admin/api/wallets/{wallet_id}`
 
-**描述**: 可改名、換圖示/顏色、設為預設、封存或還原。所有欄位皆為可選，只需傳送要修改的欄位。
+**描述**: 可改名、換圖示/顏色、設為預設、封存或還原。所有欄位皆為可選，只需傳送要修改的欄位。已封存的錢包是唯讀的：除非同一個請求帶 `archived: false`（取消封存），否則帶 `name`／`icon`／`color`／`is_default` 會回 400「此帳戶已封存，無法修改，請先取消封存」。
 
 **請求體範例**:
 ```json
@@ -705,7 +705,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
 
 **端點**: `GET /admin/api/wallets/balances`
 
-**描述**: 回傳每個（未封存）錢包的收入、支出、餘額，並額外附加一筆 `wallet_id: null` 的「未分類」桶（涵蓋舊資料或尚未指定錢包的記錄），方便使用者核對總額。
+**描述**: 回傳每個未封存錢包（以及餘額不為零的已封存錢包，`archived: true`）的收入、支出、餘額，並額外附加一筆 `wallet_id: null` 的「未分類」桶（涵蓋舊資料或尚未指定錢包的記錄），方便使用者核對總額。
 
 **回應 (200)**:
 ```json
@@ -716,6 +716,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
     "icon": "💰",
     "color": "#2563EB",
     "is_default": true,
+    "archived": false,
     "income": 50000.0,
     "expense": 32500.0,
     "balance": 17500.0
@@ -726,6 +727,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
     "icon": null,
     "color": null,
     "is_default": false,
+    "archived": false,
     "income": 0.0,
     "expense": 0.0,
     "balance": 0.0
@@ -741,7 +743,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
 
 **端點**: `GET /admin/api/wallets/location-summary`
 
-**描述**: 同時回傳每個帳戶在「銀行」「現金」兩個位置的餘額（收入 − 支出 + 轉入 − 轉出），以及跨帳戶的位置總計，供統計頁面顯示銀行/現金維度使用。
+**描述**: 同時回傳每個帳戶在「銀行」「現金」兩個位置的餘額（收入 − 支出 + 轉入 − 轉出），以及跨帳戶的位置總計，供統計頁面顯示銀行/現金維度使用。已封存錢包只要任一位置餘額不為零就會列出（`archived: true`），並計入位置總計。
 
 **回應 (200)**:
 ```json
@@ -753,6 +755,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
       "icon": "💰",
       "color": "#2563EB",
       "is_default": true,
+      "archived": false,
       "locations": {
         "bank": { "balance": 42000.0 },
         "cash": { "balance": 3500.0 }
@@ -766,6 +769,7 @@ GET /admin/api/accounting/records?type=expense&search=午餐&sort_by=amount&sort
       "icon": null,
       "color": null,
       "is_default": false,
+      "archived": false,
       "locations": {
         "bank": { "balance": 0.0 },
         "cash": { "balance": 0.0 }
@@ -1208,11 +1212,15 @@ GET /admin/api/accounting/comparison?period=week
   "type": "expense",
   "category": "居住",
   "day_of_month": 5,
-  "description": "每月房租"
+  "description": "每月房租",
+  "wallet_id": "65d9f8a7b4c3d2e1a0b9c8d7",
+  "location": "bank"
 }
 ```
 
 **欄位驗證**:
+- `wallet_id`：選填，需為自己的未封存錢包；`null` 代表未分類
+- `location`：選填，`bank` 或 `cash`；未指定時套用會扣（入）銀行
 - `name`：必填，1-50 字元
 - `amount`：必填，正數
 - `type`：`income` 或 `expense`
@@ -1229,7 +1237,7 @@ GET /admin/api/accounting/comparison?period=week
 
 **端點**: `PUT /admin/api/recurring/<id>`
 
-請求體格式同新增，所有欄位均需提供。
+請求體格式同新增，所有欄位均需提供；`wallet_id`、`location` 例外，沒帶就保留原值。
 
 **回應 (200)**:
 ```json
@@ -1249,7 +1257,7 @@ GET /admin/api/accounting/comparison?period=week
 
 **端點**: `POST /admin/api/recurring/<id>/apply`
 
-**說明**: 依定期項目設定的日期，在當月建立一筆實際記帳記錄。若 `day_of_month` 超出當月天數（如 31 日在二月），自動調整至月底。
+**說明**: 依定期項目設定的日期，在當月建立一筆實際記帳記錄。若 `day_of_month` 超出當月天數（如 31 日在二月），自動調整至月底。記錄寫入項目指定的 `wallet_id` 與 `location`（未指定位置時為 `bank`）；直接扣款，不做現金不足提領確認。同一個月只能套用一次（重複回 409）；指定的錢包已封存回 400，且不佔用本月次數。
 
 **回應 (201)**:
 ```json

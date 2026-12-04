@@ -28,6 +28,8 @@ proxy（`accounting-proxy`）獨立長駐，前後端經外部 `edge` 網路互�
   - `TRUSTED_PROXY_COUNT`：限速與登入鎖定依客戶端 IP 計算（取 `X-Forwarded-For` 由右往左第 N 筆）。API 請求由 nginx-gateway 直接轉給後端（`nginx-https.conf` 的 `/api/`、`/admin/api/`、`/test/api/`，不經前端 nginx），後端看到的最右一筆就是閘道附加的客戶端 IP，所以預設 `1` 即正確；只有閘道前面另外還有一層代理（例如 Cloudflare、另一台 nginx）時才改成 `2`。設錯的症狀：設太小會讓所有人共用同一個 IP 的額度，設太大則限速可被偽造標頭繞過。
 - **正式 checkout 需要本機覆蓋檔 `docker-compose.override.yml`**：repo 的 `docker-compose.yml` 是通用版（對外開埠、內建網路），NAS 的差異（接外部網路 `shared-db`／`edge`、不對外開埠、照片放 `/tank/...`、映像釘版本、`autoheal` 標籤）全部放在這個檔案。它被 `.gitignore`，**只存在 NAS 上、不進 GitHub**，Compose 會自動合併，啟動指令不變。沒有它就 `up`，後端會連不到現有 MongoDB、proxy 也解析不到容器。詳見 [SETUP.md](SETUP.md#特定主機的差異docker-composeoverrideyml)。
 - 前端 nginx（`nginx.conf`）會對靜態頁面加上 CSP 與基本安全標頭；改動後需重建前端容器（`up -d --build --force-recreate`）才會生效。
+- 測試版前端用另一份 `nginx.test.conf`，只有代理目標不同（`backend-test`）：NAS 上外部網路 `edge` 裡叫 `backend` 的是正式版後端。改 `nginx.conf` 的其他設定時要同步改 `nginx.test.conf`（`backend/tests/test_deploy_config.py` 會檢查）。
+- 測試版後端**不寄信**（`docker-compose.test.yml` 把 `SMTP_USERNAME`／`SMTP_PASSWORD` 設成空值）：測試庫可能放從正式庫複製來的真實帳號。副作用是測試站的「忘記密碼」寄不出重設信。
 - 各自的根目錄 `.env`（gitignore，內含 `MONGO_URI`）：
   - `~/accounting-system-prod/.env` → `MONGO_URI=mongodb://<正式帳號>:<正式密碼>@mongodb:27017/accounting_db?authSource=accounting_db`
   - `~/accounting-system-test/.env` → `MONGO_URI=mongodb://accounting_test_user:<密碼>@mongodb:27017/accounting_db_test?authSource=accounting_db_test`
