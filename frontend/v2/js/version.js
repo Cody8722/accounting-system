@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.22.1';
-export const RELEASE_NOTE = '修正「我的」頁定期項目筆數未更新，並讓封存帳戶的提示更清楚';
+export const APP_VERSION = '1.22.2';
+export const RELEASE_NOTE = '封存錢包的記錄會標示「已封存」，編輯時一開始就看得到並鎖住';
