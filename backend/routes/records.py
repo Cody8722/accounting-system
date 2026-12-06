@@ -64,7 +64,7 @@ def _resolve_wallet_id(raw, user_oid):
     return True, wallet_oid
 
 
-ARCHIVED_WALLET_MSG = "此帳戶已封存，無法新增或修改記錄，請先取消封存"
+ARCHIVED_WALLET_MSG = "此帳戶已封存，記錄唯讀（無法新增、修改或刪除），請先取消封存"
 
 
 def _record_wallet_archived(record, user_oid):
