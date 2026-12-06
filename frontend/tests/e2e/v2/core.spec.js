@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { genUser, apiRegister, loginV2, authToken, BACKEND } from './helpers.js';
+import { genUser, apiRegister, loginV2, authToken, BACKEND, APP_PATH } from './helpers.js';
 
 /**
  * v2 核心流程（桌面外殼，viewport 1280×720）。
@@ -253,7 +253,7 @@ test.describe('v2 更新提示 Toast', () => {
     await page.addInitScript(() => {
       try { localStorage.setItem('lastSeenVersion', '0.0.0-old'); } catch {}
     });
-    await page.goto('/v2/', { waitUntil: 'domcontentloaded' });
+    await page.goto(APP_PATH, { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('已更新：')).toBeVisible({ timeout: 6000 });
   });
 
@@ -261,7 +261,7 @@ test.describe('v2 更新提示 Toast', () => {
     await page.addInitScript(() => {
       try { localStorage.removeItem('lastSeenVersion'); } catch {}
     });
-    await page.goto('/v2/', { waitUntil: 'domcontentloaded' });
+    await page.goto(APP_PATH, { waitUntil: 'domcontentloaded' });
     // 等 App 外殼（登入卡或已登入外殼）出現，代表 boot 已跑完版本比對
     await page.waitForSelector('.auth-card, .sidebar, .tabbar', { timeout: 15000 });
     await expect(page.getByText('已更新：')).toHaveCount(0);
