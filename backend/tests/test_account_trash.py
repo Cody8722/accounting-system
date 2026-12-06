@@ -156,6 +156,23 @@ class TestLoginAndRestore:
         assert resp.status_code == 401
         assert "code" not in resp.get_json()
 
+    def test_restore_passes_csrf_check_without_auth_headers(
+        self, client, auth_headers, registered_user, monkeypatch
+    ):
+        # 測試環境（TESTING=true）會略過 CSRF 檢查，所以要明確關掉才抓得到
+        # 「還原端點沒放進公開名單，真實環境一律 403 無效請求」這類問題
+        self._trash(client, auth_headers, registered_user)
+        monkeypatch.setenv("TESTING", "false")
+
+        # 對照組：沒有 Authorization 的非公開端點確實會被 CSRF 擋下
+        blocked = client.post("/api/user/delete-account", json={"password": "x"})
+        assert blocked.status_code == 403
+        assert blocked.get_json()["error"] == "無效請求"
+
+        resp = _restore(client, registered_user)
+        assert resp.status_code == 200
+        assert resp.get_json()["token"]
+
     def test_forgot_password_ignores_trashed_account(
         self, client, auth_headers, registered_user
     ):
