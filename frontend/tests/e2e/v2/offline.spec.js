@@ -121,6 +121,12 @@ test.describe('v2 離線（Phase 1：離線登入 + 讀取快取）', () => {
     await loginV2(page, userA);
     await page.click('[data-nav="ledger"]');
     await page.waitForSelector('.desktop-main [data-type="all"]', { timeout: 10000 });
+    // 等 SW 取得控制權再斷網：沒接管時，離線登出後的 reload 會直接落到瀏覽器錯誤頁
+    await page.waitForFunction(
+      () => !!(navigator.serviceWorker && navigator.serviceWorker.controller),
+      null,
+      { timeout: 20000 },
+    );
 
     await context.setOffline(true);
     // A 離線記一筆（進 outbox，尚未同步）

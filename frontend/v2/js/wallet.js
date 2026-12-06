@@ -42,8 +42,28 @@ export function walletMeta(id) {
   return (cache || []).find((w) => w.id === id) || null;
 }
 
+let archivedIds = null; // 已封存錢包的 id 集合；null = 尚未載入成功過
+
+/** 載入已封存錢包的 id（快取；force=true 強制重抓）。抓不到不丟錯，沿用舊值，下次再試 */
+export async function fetchArchivedWalletIds(force = false) {
+  if (archivedIds && !force) return archivedIds;
+  try {
+    const all = await apiJson('/admin/api/wallets?show_archived=true');
+    archivedIds = new Set(all.filter((w) => w.archived).map((w) => w.id));
+  } catch {
+    return archivedIds || new Set();
+  }
+  return archivedIds;
+}
+
+/** 這筆記錄所屬的錢包是否已封存（封存錢包的記錄唯讀，後端會拒絕編輯與刪除） */
+export function isRecordArchived(record) {
+  const wid = record && (record.wallet_id && record.wallet_id.$oid ? record.wallet_id.$oid : record.wallet_id);
+  return Boolean(wid && archivedIds && archivedIds.has(wid));
+}
+
 async function invalidate() {
-  await fetchWallets(true).catch(() => {});
+  await Promise.all([fetchWallets(true).catch(() => {}), fetchArchivedWalletIds(true)]);
   emit('wallets:changed');
 }
 

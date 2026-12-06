@@ -367,6 +367,13 @@ class TestPasswordPolicy:
         assert "valid" in result
         assert "checks" in result
 
+    def test_validate_password_passes_csrf_check(self, client, monkeypatch):
+        """公開端點不需授權標頭；測試環境會略過 CSRF，所以明確關掉再驗證"""
+        monkeypatch.setenv("TESTING", "false")
+        data = {"password": "MyS3cur3P@ssw0rd!XyZ", "email": "", "name": ""}
+        response = client.post("/api/auth/validate-password", json=data)
+        assert response.status_code == 200
+
 
 class TestChangePassword:
     """修改密碼功能測試"""

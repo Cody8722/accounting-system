@@ -8,7 +8,7 @@ import { CATEGORY_TREE, categoryMeta } from './config.js';
 import { fmtMoney, escapeHtml, showToast, showConfirm, todayStr } from './utils.js';
 import { state, monthRange, shiftMonth, emit, on } from './store.js';
 import { openAdd } from './add.js';
-import { walletBalanceStripHtml, walletChipsHtml, walletOnlyChipsHtml, locationChipsHtml, LOCATION_META, walletMeta, fetchWallets } from './wallet.js';
+import { walletBalanceStripHtml, walletChipsHtml, walletOnlyChipsHtml, locationChipsHtml, LOCATION_META, walletMeta, fetchWallets, fetchArchivedWalletIds, isRecordArchived } from './wallet.js';
 import { lockQueryParams, lockBadgeHtml, bindLockBadge, openLockPicker } from './lock.js';
 import {
   pendingRecords, isOnline, updateOutbox, removeOutbox,
@@ -38,6 +38,8 @@ async function load() {
   } catch {
     pend = [];
   }
+  // 已封存錢包的 id：列表要標「已封存」、編輯視窗要鎖住；抓不到不影響列表
+  await fetchArchivedWalletIds();
   cache = [...pend, ...server];
   return cache;
 }
@@ -59,6 +61,29 @@ function pendingBadge(r) {
   const isErr = r._status === 'error';
   const color = isErr ? 'var(--expense)' : 'var(--muted2)';
   return `<span style="font-size:10px;padding:1px var(--space-2xs);border-radius:999px;border:1px solid ${color};color:${color};margin-left:var(--space-2xs)">${isErr ? '需處理' : '待同步'}</span>`;
+}
+
+/** 列表上的「已封存」小標記：這筆記錄所屬的錢包已封存，無法編輯或刪除 */
+function archivedBadge(r) {
+  if (!isRecordArchived(r)) return '';
+  return '<span style="font-size:10px;padding:1px var(--space-2xs);border-radius:999px;background:var(--fill);color:var(--muted);margin-left:var(--space-2xs);white-space:nowrap"><i class="ti ti-archive" style="margin-right:2px"></i>已封存</span>';
+}
+
+/** 編輯視窗：記錄所屬錢包已封存時，在最上方放醒目的「已封存」橫幅，並把所有欄位與儲存／刪除鎖起來，
+ * 不讓使用者改完才在按儲存時被後端拒絕。 */
+function lockIfArchived(ov, record) {
+  if (!isRecordArchived(record)) return;
+  const banner = document.createElement('div');
+  banner.setAttribute('data-el', 'archivedBanner');
+  banner.style.cssText = 'display:flex;align-items:flex-start;gap:var(--space-xs);background:var(--expense-soft);color:var(--expense);border-radius:var(--radius-md);padding:12px 14px;margin-bottom:var(--space-lg);font-size:14px;font-weight:600;line-height:1.5';
+  banner.innerHTML = '<i class="ti ti-archive" style="font-size:20px;flex-shrink:0"></i><span>已封存<br><span style="font-weight:400;font-size:13px">此帳戶已封存，這筆記錄唯讀，無法修改或刪除。要編輯請先到「我的 → 錢包管理」取消封存。</span></span>';
+  const head = ov.querySelector('.sheet > div');
+  head.after(banner);
+  ov.querySelectorAll('.sheet input, .sheet select, .sheet .chip, .sheet .segment button, [data-el="save"], [data-el="del"]').forEach((el) => {
+    el.disabled = true;
+    el.style.opacity = '.45';
+    el.style.cursor = 'not-allowed';
+  });
 }
 
 function catIconHtml(leaf, size = 38) {
@@ -151,7 +176,7 @@ export async function renderLedgerMobile(container) {
         <div class="list-row" data-id="${rid(r)}" style="cursor:pointer">
           ${transferIconHtml()}
           <div style="flex:1;min-width:0">
-            <div style="font-weight:500;font-size:15px;color:var(--text)">內部轉移</div>
+            <div style="font-weight:500;font-size:15px;color:var(--text)">內部轉移${archivedBadge(r)}</div>
             <div style="font-size:var(--text-base);color:var(--muted2)">${escapeHtml(r.description || transferLabel(r))}</div>
           </div>
           <span class="mono" style="font-weight:500;font-size:15px;color:var(--muted2)">${transferLabel(r)}</span>
@@ -159,7 +184,7 @@ export async function renderLedgerMobile(container) {
         <div class="list-row" data-id="${rid(r)}" style="cursor:pointer">
           ${restrictedIconHtml()}
           <div style="flex:1;min-width:0">
-            <div style="font-weight:500;font-size:15px;color:var(--text)">${escapeHtml(r.description || '受限資金')}</div>
+            <div style="font-weight:500;font-size:15px;color:var(--text)">${escapeHtml(r.description || '受限資金')}${archivedBadge(r)}</div>
             <div style="font-size:var(--text-base);color:var(--muted2)">已鎖住，不計入可用餘額</div>
           </div>
           <span class="mono" style="font-weight:500;font-size:15px;color:var(--muted2)">${fmtMoney(r.amount)}</span>
@@ -167,7 +192,7 @@ export async function renderLedgerMobile(container) {
         <div class="list-row" data-id="${rid(r)}" style="cursor:pointer">
           ${catIconHtml(r.category)}
           <div style="flex:1;min-width:0">
-            <div style="font-weight:500;font-size:15px;color:var(--text)">${escapeHtml(r.category)}${pendingBadge(r)}</div>
+            <div style="font-weight:500;font-size:15px;color:var(--text)">${escapeHtml(r.category)}${pendingBadge(r)}${archivedBadge(r)}</div>
             <div style="font-size:var(--text-base);color:var(--muted2)">${escapeHtml(r.description || categoryMeta(r.category).group)}</div>
           </div>
           <span class="mono" style="font-weight:500;font-size:15px;color:${r.type === 'income' ? 'var(--income)' : 'var(--text)'}">${r.type === 'income' ? '+' : '−'}${fmtMoney(r.amount)}</span>
@@ -250,21 +275,21 @@ export async function renderLedgerDesktop(container) {
         ${list.length ? list.map((r) => r.type === 'transfer' ? `
           <div class="list-row" data-id="${rid(r)}" style="display:grid;grid-template-columns:130px 180px 1fr 90px 150px;gap:var(--space-lg);cursor:pointer">
             <div class="mono" style="font-size:13px;color:var(--text2)">${r.date}</div>
-            <div style="display:flex;align-items:center;gap:10px">${transferIconHtml(30)}<span style="font-size:var(--text-emphasis);color:var(--text)">${transferLabel(r)}</span></div>
+            <div style="display:flex;align-items:center;gap:10px">${transferIconHtml(30)}<span style="font-size:var(--text-emphasis);color:var(--text)">${transferLabel(r)}</span>${archivedBadge(r)}</div>
             <div style="font-size:var(--text-emphasis);color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.description || '')}</div>
             <div><span style="font-size:var(--text-base);padding:2px 9px;border-radius:999px;background:var(--fill);color:var(--muted2)">轉帳</span></div>
             <div class="mono" style="text-align:right;font-weight:500;color:var(--muted2)">${fmtMoney(r.amount)}</div>
           </div>` : r.type === 'restricted' ? `
           <div class="list-row" data-id="${rid(r)}" style="display:grid;grid-template-columns:130px 180px 1fr 90px 150px;gap:var(--space-lg);cursor:pointer">
             <div class="mono" style="font-size:13px;color:var(--text2)">${r.date}</div>
-            <div style="display:flex;align-items:center;gap:10px">${restrictedIconHtml(30)}<span style="font-size:var(--text-emphasis);color:var(--text)">${escapeHtml(r.description || '受限資金')}</span></div>
+            <div style="display:flex;align-items:center;gap:10px">${restrictedIconHtml(30)}<span style="font-size:var(--text-emphasis);color:var(--text)">${escapeHtml(r.description || '受限資金')}</span>${archivedBadge(r)}</div>
             <div style="font-size:var(--text-emphasis);color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">已鎖住，不計入可用餘額</div>
             <div><span style="font-size:var(--text-base);padding:2px 9px;border-radius:999px;background:var(--fill);color:var(--muted2)">受限</span></div>
             <div class="mono" style="text-align:right;font-weight:500;color:var(--muted2)">${fmtMoney(r.amount)}</div>
           </div>` : `
           <div class="list-row" data-id="${rid(r)}" style="display:grid;grid-template-columns:130px 180px 1fr 90px 150px;gap:var(--space-lg);cursor:pointer">
             <div class="mono" style="font-size:13px;color:var(--text2)">${r.date}</div>
-            <div style="display:flex;align-items:center;gap:10px">${catIconHtml(r.category, 30)}<span style="font-size:var(--text-emphasis);color:var(--text)">${escapeHtml(r.category)}${pendingBadge(r)}</span></div>
+            <div style="display:flex;align-items:center;gap:10px">${catIconHtml(r.category, 30)}<span style="font-size:var(--text-emphasis);color:var(--text)">${escapeHtml(r.category)}${pendingBadge(r)}</span>${archivedBadge(r)}</div>
             <div style="font-size:var(--text-emphasis);color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.description || '')}</div>
             <div><span style="font-size:var(--text-base);padding:2px 9px;border-radius:999px;background:${r.type === 'income' ? 'var(--income-soft)' : 'var(--expense-soft)'};color:${r.type === 'income' ? 'var(--income)' : 'var(--expense)'}">${r.type === 'income' ? '收入' : '支出'}</span></div>
             <div class="mono" style="text-align:right;font-weight:500;color:${r.type === 'income' ? 'var(--income)' : 'var(--text)'}">${r.type === 'income' ? '+' : '−'}${fmtMoney(r.amount)}</div>
@@ -524,6 +549,7 @@ function openEditIncomeExpense(record) {
     const pv = e.target.closest('[data-photo-view]');
     if (pv) { const p = photos.find((x) => x.id === pv.dataset.photoView); if (p && p.url) openPhotoLightbox(p.url); }
   });
+  lockIfArchived(ov, record);
   document.body.appendChild(ov);
 }
 
@@ -592,6 +618,7 @@ function openEditTransfer(record) {
     } catch (e) { showToast(e.message, 'error'); }
   };
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) ov.remove(); });
+  lockIfArchived(ov, record);
   document.body.appendChild(ov);
 }
 
@@ -667,6 +694,7 @@ function openEditRestricted(record) {
     } catch (e) { showToast(e.message, 'error'); }
   };
   ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-close]')) ov.remove(); });
+  lockIfArchived(ov, record);
   document.body.appendChild(ov);
 }
 
@@ -675,6 +703,7 @@ function openEditRestricted(record) {
 export async function openEditById(recordId) {
   try {
     const record = await apiJson(`/admin/api/accounting/records/${recordId}`);
+    await fetchArchivedWalletIds();
     openEdit(record);
   } catch (e) {
     showToast('找不到該記錄，可能已被刪除', 'error');

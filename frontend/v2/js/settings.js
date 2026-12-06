@@ -116,6 +116,9 @@ async function openRecurring() {
   async function refresh() {
     let items;
     try { items = await apiJson('/admin/api/recurring'); } catch (e) { ov.querySelector('[data-el="body"]').innerHTML = `<div style="color:var(--expense)">${escapeHtml(e.message)}</div>`; return; }
+    // 「我的」頁的筆數在彈窗背後，新增／刪除後要同步更新，不然關掉彈窗才看到舊數字
+    const countEl = document.querySelector('[data-el="recur-count"]');
+    if (countEl) countEl.textContent = `${items.length} 項`;
     await fetchWallets().catch(() => {}); // 清單要顯示錢包名稱；抓不到不擋清單
     // 沒指定位置的舊項目，後端套用時扣銀行，這裡照樣顯示
     const target = (it) => `${it.wallet_id ? (walletMeta(it.wallet_id)?.name || '已封存錢包') : '未分類'}・${(LOCATION_META[it.location] || LOCATION_META.bank).label}`;
@@ -368,7 +371,7 @@ async function render(container, mode) {
       { act: 'account', icon: 'ti-wallet', label: '帳戶管理' },
       { act: 'wallet', icon: 'ti-coin', label: '錢包管理' },
       { act: 'category', icon: 'ti-category', label: '分類設定' },
-      { act: 'recurring', icon: 'ti-repeat', label: '定期項目', extra: recurCount },
+      { act: 'recurring', icon: 'ti-repeat', label: '定期項目', extra: recurCount, extraEl: 'recur-count' },
       { act: 'photos', icon: 'ti-photo', label: '照片' },
     ])}
     ${menuGroup([

@@ -239,6 +239,33 @@ test.describe('v2 核心流程', () => {
     await page.waitForSelector('.overlay.center', { state: 'detached', timeout: 10000 });
     await expect(page.locator('.overlay .sheet')).not.toContainText('E2E學費代收', { timeout: 10000 });
   });
+
+  test('封存錢包的記錄：明細標示已封存，編輯視窗最上方顯示橫幅並鎖住儲存與刪除', async ({ page }) => {
+    const token = await authToken(page);
+    const call = async (path, method, body) => {
+      const res = await fetch(`${BACKEND}${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      expect(res.ok).toBeTruthy();
+      return res.json();
+    };
+    const wallet = await call('/admin/api/wallets', 'POST', { name: 'E2E封存錢包' });
+    await call('/admin/api/accounting/records', 'POST', {
+      type: 'income', amount: 777, category: '薪資', description: 'E2E封存記錄',
+      date: new Date().toLocaleDateString('sv-SE'), location: 'cash', wallet_id: wallet.id,
+    });
+    await call(`/admin/api/wallets/${wallet.id}`, 'DELETE'); // 封存
+
+    await gotoLedger(page);
+    const row = page.locator('.desktop-main .list-row', { hasText: 'E2E封存記錄' });
+    await expect(row).toContainText('已封存', { timeout: 10000 });
+    await row.click();
+    await expect(page.locator('[data-el="archivedBanner"]')).toContainText('已封存', { timeout: 5000 });
+    await expect(page.locator('.sheet [data-el="save"]')).toBeDisabled();
+    await expect(page.locator('.sheet [data-el="del"]')).toBeDisabled();
+  });
 });
 
 /**
