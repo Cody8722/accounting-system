@@ -9,7 +9,7 @@
  */
 
 import { apiJson, apiCall } from './api.js';
-import { escapeHtml, showToast, showConfirm, fmtMoney, todayStr } from './utils.js';
+import { escapeHtml, showToast, showConfirm, fmtMoney, todayStr, timeStamp } from './utils.js';
 import { emit } from './store.js';
 import { flowTree } from './charts.js';
 
@@ -416,6 +416,7 @@ export function openTransferForm(onSaved) {
       to_location: toLocation,
       amount,
       date: todayStr(),
+      ...timeStamp(todayStr()),
       description: ov.querySelector('[data-el="note"]').value,
     };
     try {

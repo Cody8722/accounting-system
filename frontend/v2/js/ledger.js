@@ -5,7 +5,7 @@
 
 import { apiJson } from './api.js';
 import { CATEGORY_TREE, categoryMeta } from './config.js';
-import { fmtMoney, escapeHtml, showToast, showConfirm, todayStr } from './utils.js';
+import { fmtMoney, escapeHtml, showToast, showConfirm, todayStr, timeStamp } from './utils.js';
 import { state, monthRange, shiftMonth, emit, on } from './store.js';
 import { openAdd } from './add.js';
 import { walletBalanceStripHtml, walletChipsHtml, walletOnlyChipsHtml, locationChipsHtml, LOCATION_META, walletMeta, fetchWallets, fetchArchivedWalletIds, isRecordArchived } from './wallet.js';
@@ -513,6 +513,8 @@ function openEditIncomeExpense(record) {
       expense_type: record.expense_type || null,
       wallet_id: curWalletId,
     };
+    // 只有改了日期才重送時間戳：沒改日期時保留原本記下的時刻
+    if (body.date !== record.date) Object.assign(body, timeStamp(body.date));
     if (!body.amount || body.amount <= 0) { showToast('金額須大於 0', 'warning'); return; }
     if (curType === 'income') {
       if (!curLocation) { showToast('請選擇位置', 'warning'); return; }
@@ -602,6 +604,7 @@ function openEditTransfer(record) {
       description: ov.querySelector('[data-el="note"]').value,
       wallet_id: curWalletId,
     };
+    if (body.date !== record.date) Object.assign(body, timeStamp(body.date));
     if (!body.amount || body.amount <= 0) { showToast('金額須大於 0', 'warning'); return; }
     if (!isOnline()) { showToast('編輯已同步記錄需連線', 'warning'); return; }
     try {
