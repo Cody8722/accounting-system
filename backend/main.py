@@ -123,6 +123,7 @@ def check_csrf():
         public_paths = {
             "/api/auth/login",
             "/api/auth/restore-account",
+            "/api/auth/validate-password",
             "/api/auth/register",
             "/api/auth/forgot-password",
             "/api/auth/reset-password",

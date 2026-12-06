@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.22.0';
-export const RELEASE_NOTE = '定期項目可指定錢包與位置，套用後銀行／現金餘額會正確扣款';
+export const APP_VERSION = '1.22.1';
+export const RELEASE_NOTE = '修正「我的」頁定期項目筆數未更新，並讓封存帳戶的提示更清楚';
