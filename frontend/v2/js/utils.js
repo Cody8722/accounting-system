@@ -25,6 +25,19 @@ export function todayStr() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/**
+ * 記帳時間戳：以「所選日期 + 現在的時分秒」（裝置本地時間）組成 occurred_at（UTC ISO）與
+ * tz_offset_min（東為正）。補記過去日期時時刻仍用現在，確保本地日期與 date 一致。
+ * 日期格式不對時回 {}（後端視為沒帶，記錄維持只有 date）。
+ */
+export function timeStamp(dateStr, now = new Date()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
+  if (!m) return {};
+  const at = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), now.getHours(), now.getMinutes(), now.getSeconds());
+  if (Number.isNaN(at.getTime())) return {};
+  return { occurred_at: at.toISOString(), tz_offset_min: -at.getTimezoneOffset() };
+}
+
 /** 當月字串 YYYY-MM */
 export function monthStr(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;

@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.22.2';
-export const RELEASE_NOTE = '封存錢包的記錄會標示「已封存」，編輯時一開始就看得到並鎖住';
+export const APP_VERSION = '1.22.3';
+export const RELEASE_NOTE = '記帳會記下完整的時間與時區（只影響之後新增的記錄）';
