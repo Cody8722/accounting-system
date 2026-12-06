@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { genUser } from './helpers.js';
+import { genUser, APP_PATH } from './helpers.js';
 
 /**
  * v2 認證（自帶 DOM，非現行 #login-modal）。
@@ -8,7 +8,7 @@ import { genUser } from './helpers.js';
 test.describe('v2 認證', () => {
   test('可透過 v2 UI 註冊並登入', async ({ page }) => {
     const user = genUser();
-    await page.goto('/v2/');
+    await page.goto(APP_PATH);
     await page.waitForSelector('.auth-card [data-el="switch"]', { timeout: 15000 });
 
     // 切到註冊模式
@@ -34,7 +34,7 @@ test.describe('v2 認證', () => {
   });
 
   test('錯誤憑證顯示錯誤訊息', async ({ page }) => {
-    await page.goto('/v2/');
+    await page.goto(APP_PATH);
     await page.waitForSelector('.auth-card [data-el="email"]', { timeout: 15000 });
     await page.fill('.auth-card [data-el="email"]', 'nobody@example.com');
     await page.fill('.auth-card [data-el="password"]', 'WrongPassw0rd!');

@@ -122,6 +122,7 @@ def check_csrf():
     if request.method in ("POST", "PUT", "DELETE", "PATCH"):
         public_paths = {
             "/api/auth/login",
+            "/api/auth/restore-account",
             "/api/auth/register",
             "/api/auth/forgot-password",
             "/api/auth/reset-password",
