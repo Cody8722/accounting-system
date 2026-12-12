@@ -25,14 +25,54 @@ from extensions import (
     limiter,
     require_auth,
     validate_amount,
+    validate_category,
     validate_date,
+    validate_location,
     validate_non_negative_amount,
     validate_objectid,
 )
+from routes.records import _get_location_balance, _resolve_wallet_id, _shortfall
 
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("debts", __name__)
+
+# 欠款產生的記帳分類：建立時（選擇入帳）與還款時
+OPEN_CATEGORY = {"lent": "借出", "borrowed": "借入"}
+REPAY_CATEGORY = {"lent": "債務收回", "borrowed": "債務償還"}
+CASH_SHORT_MSG = "現金不足，請改從銀行付款，或先到錢包管理把錢領出來"
+
+
+def _flow_target(data, user_oid, flow_type, amount):
+    """解析欠款金流要記到哪個錢包與位置（銀行／現金）。
+
+    兩者都沒帶 → (True, {})：維持舊行為（記錄不帶錢包與位置）。
+    帶了就驗證；從現金付出且現金不夠時回 409，不讓現金變成負數。
+    回傳 (True, 欄位 dict) 或 (False, (錯誤訊息, 狀態碼))。
+    """
+    wallet_raw = data.get("wallet_id")
+    location_raw = data.get("location")
+    if wallet_raw in (None, "") and location_raw in (None, ""):
+        return True, {}
+    valid, wallet_id = _resolve_wallet_id(wallet_raw, user_oid)
+    if not valid:
+        return False, (wallet_id, 400)
+    valid, location = validate_location(location_raw, required=True)
+    if not valid:
+        return False, (location, 400)
+    if flow_type == "expense" and location == "cash":
+        balance = _get_location_balance(user_oid, wallet_id, "cash")
+        if _shortfall(balance, amount) > 0:
+            return False, (CASH_SHORT_MSG, 409)
+    return True, {"wallet_id": wallet_id, "location": location}
+
+
+def _flow_category(data, default):
+    """還款可改分類（例如別人代墊的晚餐改記成「晚餐」）；沒帶用預設。"""
+    raw = data.get("category")
+    if raw in (None, ""):
+        return True, default
+    return validate_category(raw)
 
 
 def _enrich_debt(item):
@@ -119,21 +159,58 @@ def create_debt():
                 }
             )
 
+        # 選擇入帳：借出時錢從錢包付出（支出「借出」），借入時錢進錢包（收入「借入」）。
+        # 不選就只記欠款本身（例如別人代墊，沒有實際拿到錢）。
+        open_type = "expense" if debt_type == "lent" else "income"
+        open_flow = None
+        if data.get("record_flow"):
+            ok, target = _flow_target(data, user_oid, open_type, amount)
+            if not ok:
+                return jsonify({"error": target[0]}), target[1]
+            if not target:
+                return jsonify({"error": "請選擇錢包與位置（銀行或現金）"}), 400
+            open_flow = target
+
+        debt_date = data.get("date", now.strftime("%Y-%m-%d"))
+        valid_date, date_err = validate_date(debt_date)
+        if not valid_date:
+            return jsonify({"error": date_err}), 400
+
         doc = {
             "user_id": user_oid,
             "debt_type": debt_type,
             "person": str(data["person"])[:50],
             "amount": amount,
             "reason": str(data.get("reason", ""))[:200],
-            "date": data.get("date", now.strftime("%Y-%m-%d")),
+            "date": debt_date,
             "paid_amount": 0.0,
             "is_settled": False,
             "repayments": [],
             "members": members,
             "created_at": now,
+            "updated_at": now,
         }
 
         result = db.debts_collection.insert_one(doc)
+        if open_flow is not None:
+            db.accounting_records_collection.insert_one(
+                {
+                    "type": open_type,
+                    "amount": amount,
+                    "category": OPEN_CATEGORY[debt_type],
+                    "date": debt_date,
+                    "description": f"{'借給' if debt_type == 'lent' else '向'}"
+                    f"{doc['person']}{'' if debt_type == 'lent' else '借'}",
+                    "debt_id": result.inserted_id,
+                    "auto_generated": True,
+                    "photos": [],
+                    "created_at": now,
+                    "updated_at": now,
+                    "user_id": user_oid,
+                    **open_flow,
+                }
+            )
+            _cache_invalidate_user(request.user_id)
         logger.info(f"新增欠款記錄 (type={debt_type}, user: {request.email})")
         return (
             jsonify({"id": str(result.inserted_id), "message": "欠款記錄已新增"}),
@@ -224,7 +301,8 @@ def update_debt(debt_id):
             return jsonify({"error": "沒有可更新的欄位"}), 400
 
         db.debts_collection.update_one(
-            {"_id": ObjectId(debt_id)}, {"$set": update_fields}
+            {"_id": ObjectId(debt_id)},
+            {"$set": {**update_fields, "updated_at": datetime.now()}},
         )
         logger.info(f"更新欠款記錄 {debt_id} (user: {request.email})")
         return jsonify({"message": "欠款記錄已更新"}), 200
@@ -294,6 +372,17 @@ def add_repayment(debt_id):
         if existing.get("members"):
             return jsonify({"error": "多人分帳請使用分帳成員還款功能"}), 400
 
+        debt_type = existing.get("debt_type")
+        sync_type = "income" if debt_type == "lent" else "expense"
+        ok, target = _flow_target(data, user_oid, sync_type, repay_amount)
+        if not ok:
+            return jsonify({"error": target[0]}), target[1]
+        ok, sync_category = _flow_category(
+            data, REPAY_CATEGORY.get(debt_type, "債務償還")
+        )
+        if not ok:
+            return jsonify({"error": sync_category}), 400
+
         repayment = {
             "amount": repay_amount,
             "date": repay_date,
@@ -306,13 +395,14 @@ def add_repayment(debt_id):
             {"_id": ObjectId(debt_id)},
             {
                 "$push": {"repayments": repayment},
-                "$set": {"paid_amount": new_paid, "is_settled": is_settled},
+                "$set": {
+                    "paid_amount": new_paid,
+                    "is_settled": is_settled,
+                    "updated_at": datetime.now(),
+                },
             },
         )
 
-        debt_type = existing.get("debt_type")
-        sync_type = "income" if debt_type == "lent" else "expense"
-        sync_category = "債務收回" if debt_type == "lent" else "債務償還"
         person = existing.get("person", "")
         try:
             sync_record = {
@@ -326,6 +416,7 @@ def add_repayment(debt_id):
                 "photos": [],
                 "created_at": datetime.now(),
                 "user_id": user_oid,
+                **target,
             }
             db.accounting_records_collection.insert_one(sync_record)
             _cache_invalidate_user(request.user_id)
@@ -383,6 +474,17 @@ def repay_member(debt_id, member_idx):
         if member_idx < 0 or member_idx >= len(members):
             return jsonify({"error": "無效的成員索引"}), 400
 
+        debt_type = existing.get("debt_type")
+        sync_type = "income" if debt_type == "lent" else "expense"
+        ok, target = _flow_target(data, user_oid, sync_type, repay_amount)
+        if not ok:
+            return jsonify({"error": target[0]}), target[1]
+        ok, sync_category = _flow_category(
+            data, REPAY_CATEGORY.get(debt_type, "債務償還")
+        )
+        if not ok:
+            return jsonify({"error": sync_category}), 400
+
         member = members[member_idx]
         new_paid = member.get("paid_amount", 0) + repay_amount
         member["paid_amount"] = new_paid
@@ -398,13 +500,11 @@ def repay_member(debt_id, member_idx):
                     "members": members,
                     "paid_amount": top_paid,
                     "is_settled": all_settled,
+                    "updated_at": datetime.now(),
                 }
             },
         )
 
-        debt_type = existing.get("debt_type")
-        sync_type = "income" if debt_type == "lent" else "expense"
-        sync_category = "債務收回" if debt_type == "lent" else "債務償還"
         member_name = member.get("name", "")
         try:
             sync_record = {
@@ -418,6 +518,7 @@ def repay_member(debt_id, member_idx):
                 "photos": [],
                 "created_at": datetime.now(),
                 "user_id": user_oid,
+                **target,
             }
             db.accounting_records_collection.insert_one(sync_record)
             _cache_invalidate_user(request.user_id)
@@ -462,7 +563,8 @@ def toggle_settle_debt(debt_id):
 
         new_settled = not existing.get("is_settled", False)
         db.debts_collection.update_one(
-            {"_id": ObjectId(debt_id)}, {"$set": {"is_settled": new_settled}}
+            {"_id": ObjectId(debt_id)},
+            {"$set": {"is_settled": new_settled, "updated_at": datetime.now()}},
         )
         logger.info(
             f"切換欠款結清狀態 {debt_id} → {new_settled} (user: {request.email})"
@@ -501,7 +603,13 @@ def toggle_member_pay(debt_id, member_idx):
 
         db.debts_collection.update_one(
             {"_id": ObjectId(debt_id)},
-            {"$set": {"members": members, "is_settled": all_paid}},
+            {
+                "$set": {
+                    "members": members,
+                    "is_settled": all_paid,
+                    "updated_at": datetime.now(),
+                }
+            },
         )
         return jsonify({"message": "成員付款狀態已更新", "is_settled": all_paid}), 200
     except Exception as e:

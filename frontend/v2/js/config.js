@@ -135,6 +135,9 @@ function buildLeafMap() {
   // 系統自動產生（欠款還款同步）；色值分別同 tokens.css 的 --income / --expense
   m['債務收回'] = { group: '收入', icon: 'ti-arrow-back-up', color: '#3f8f66', type: 'income' };
   m['債務償還'] = { group: '其他', icon: 'ti-arrow-forward-up', color: '#b15c58', type: 'expense' };
+  // 欠款建立時選「同時記一筆」產生；使用者若自己有同名分類就沿用自己的
+  if (!m['借出']) m['借出'] = { group: '其他', icon: 'ti-arrow-forward-up', color: '#b15c58', type: 'expense' };
+  if (!m['借入']) m['借入'] = { group: '收入', icon: 'ti-arrow-back-up', color: '#3f8f66', type: 'income' };
   return m;
 }
 let _leafMap = buildLeafMap();

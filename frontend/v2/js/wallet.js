@@ -89,17 +89,45 @@ export function locationChipsHtml(selectedLocation) {
 
 /** 回傳帳本頁用的錢包餘額橫向摘要條 HTML（自帶資料抓取，失敗時回傳空字串不影響帳本頁其他部分） */
 export async function walletBalanceStripHtml() {
-  let balances;
-  try { balances = await apiJson('/admin/api/wallets/balances'); } catch { return ''; }
-  if (!balances || !balances.length) return '';
-  // 只有一個桶且是「未分類」→ 使用者根本還沒建立任何錢包，不顯示這條摘要，避免空氣感的 UI
-  if (balances.length === 1 && balances[0].wallet_id === null) return '';
+  // 欠款模組只在這裡用到總計，動態載入避免與 debts.js 互相 import
+  const debtsMod = import('./debts.js');
+  let balances, debt;
+  try {
+    [balances, debt] = await Promise.all([
+      apiJson('/admin/api/wallets/balances'),
+      debtsMod.then((m) => m.fetchDebtTotals()).catch(() => null),
+    ]);
+  } catch { return ''; }
+  balances = balances || [];
+  // 只有一個桶且是「未分類」→ 使用者根本還沒建立任何錢包，不顯示錢包卡，避免空氣感的 UI
+  const noWallets = !balances.length || (balances.length === 1 && balances[0].wallet_id === null);
+  const payable = debt ? debt.payable : 0;
+  const receivable = debt ? debt.receivable : 0;
+  if (noWallets && !payable && !receivable) return '';
 
+  const money = (v) => `${v >= 0 ? '' : '−'}${fmtMoney(Math.abs(v))}`;
   const card = (b) => `<div class="wallet-pill">
       <div class="wallet-pill-name"><i class="ti ${b.archived ? 'ti-archive' : b.icon || 'ti-tag'}"></i>${escapeHtml(b.name)}${b.archived ? '（已封存）' : ''}</div>
-      <div class="wallet-pill-amt mono" style="color:${b.balance >= 0 ? 'var(--income)' : 'var(--expense)'}">${b.balance >= 0 ? '' : '−'}${fmtMoney(Math.abs(b.balance))}</div>
+      <div class="wallet-pill-amt mono" style="color:${b.balance >= 0 ? 'var(--income)' : 'var(--expense)'}">${money(b.balance)}</div>
     </div>`;
-  return `<div class="wallet-strip noscroll">${balances.map(card).join('')}</div>`;
+  const debtPill = (tab, icon, label, value, color) => `<button type="button" class="wallet-pill" data-open-debts="${tab}" style="cursor:pointer;text-align:left;font-family:inherit">
+      <div class="wallet-pill-name"><i class="ti ${icon}"></i>${label}</div>
+      <div class="wallet-pill-amt mono" style="color:${color}">${fmtMoney(value)}</div>
+    </button>`;
+  const pills = noWallets ? [] : balances.map(card);
+  // 待還視為凍結（比照受限資金）：另列「可用」＝錢包總額 − 待還
+  if (payable > 0) {
+    if (!noWallets) {
+      const available = Math.round((balances.reduce((s, b) => s + b.balance, 0) - payable) * 100) / 100;
+      pills.unshift(`<div class="wallet-pill" data-el="available">
+        <div class="wallet-pill-name"><i class="ti ti-wallet"></i>可用</div>
+        <div class="wallet-pill-amt mono" style="color:${available >= 0 ? 'var(--text)' : 'var(--expense)'}">${money(available)}</div>
+      </div>`);
+    }
+    pills.push(debtPill('borrowed', 'ti-lock', '待還', payable, 'var(--expense)'));
+  }
+  if (receivable > 0) pills.push(debtPill('lent', 'ti-hourglass', '待收', receivable, 'var(--income)'));
+  return `<div class="wallet-strip noscroll">${pills.join('')}</div>`;
 }
 
 /* ============ 設定頁：錢包管理面板 ============ */
