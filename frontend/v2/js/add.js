@@ -11,7 +11,7 @@
 
 import { apiJson } from './api.js';
 import { CATEGORY_TREE, QUICK_LEAVES, categoryMeta, DESKTOP_BREAKPOINT } from './config.js';
-import { showToast, showConfirm, todayStr, escapeHtml } from './utils.js';
+import { showToast, showConfirm, todayStr, escapeHtml, timeStamp } from './utils.js';
 import { emit } from './store.js';
 import { openInvoiceScan } from './invoice.js';
 import { fetchWallets, walletMeta, walletChipsHtml, locationChipsHtml } from './wallet.js';
@@ -419,7 +419,7 @@ async function save() {
   if (!category) { showToast('請選擇分類', 'warning'); return; }
   if (type === 'income' && !location) { showToast('請選擇位置', 'warning'); return; }
 
-  const payload = { type, amount: amount || 0, category, date, description: note, expense_type: null, wallet_id: walletId };
+  const payload = { type, amount: amount || 0, category, date, description: note, expense_type: null, wallet_id: walletId, ...timeStamp(date) };
   if (type === 'income') payload.location = location;
   if (hasSplit) {
     payload.restricted_amount = restrictedAmount;

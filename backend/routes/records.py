@@ -16,7 +16,7 @@ import json
 import logging
 import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId, json_util
 from flask import Blueprint, jsonify, request
@@ -41,6 +41,10 @@ from extensions import (
     validate_record_type,
 )
 from routes.photos import _photo_dir
+
+DEFAULT_TZ_OFFSET_MIN = 480  # 舊記錄與退回伺服器時間時視為 UTC+8
+MAX_TZ_OFFSET_MIN = 14 * 60  # 現存時區最大偏移為 UTC±14
+MAX_FUTURE_SKEW = timedelta(days=1)  # 時間戳最多比伺服器現在晚一天（容忍時鐘誤差）
 
 CASH_WITHDRAWAL_UNIT = 1000  # 支出現金不足時，從銀行提領的最小單位（無條件進位）
 
@@ -74,6 +78,50 @@ def _record_wallet_archived(record, user_oid):
         return False
     wallet = db.wallets_collection.find_one({"_id": wallet_id, "user_id": user_oid})
     return bool(wallet and wallet.get("archived"))
+
+
+def _parse_occurred_at(raw):
+    """把前端送來的 ISO 8601 時間字串轉成「無時區的 UTC datetime」；格式不對回 None。"""
+    if not isinstance(raw, str) or len(raw) > 40:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None  # 沒帶時區無法確定是哪個時刻
+    return (parsed - parsed.utcoffset()).replace(tzinfo=None)
+
+
+def _time_fields(data, date_str, now=None):
+    """依請求內容產生 `occurred_at`／`tz_offset_min` 欄位（dict，可能為空）。
+
+    - 兩個欄位都沒帶（舊版前端、匯入）→ 回 {}，記錄維持只有 `date`，讀取端以 `date` 補。
+    - 有帶但不合理（格式錯、偏移超出範圍、比伺服器現在晚超過一天、
+      套用偏移後的本地日期與 `date` 對不上）→ 退回伺服器現在時間＋預設偏移，
+      不讓壞值擋住記帳。
+    """
+    raw_at = data.get("occurred_at")
+    raw_offset = data.get("tz_offset_min")
+    if raw_at is None and raw_offset is None:
+        return {}
+
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    fallback = {"occurred_at": now, "tz_offset_min": DEFAULT_TZ_OFFSET_MIN}
+
+    occurred_at = _parse_occurred_at(raw_at)
+    if (
+        occurred_at is None
+        or isinstance(raw_offset, bool)
+        or not isinstance(raw_offset, int)
+        or abs(raw_offset) > MAX_TZ_OFFSET_MIN
+        or occurred_at > now + MAX_FUTURE_SKEW
+    ):
+        return fallback
+    local_date = (occurred_at + timedelta(minutes=raw_offset)).strftime("%Y-%m-%d")
+    if local_date != date_str:
+        return fallback
+    return {"occurred_at": occurred_at, "tz_offset_min": raw_offset}
 
 
 def _get_location_balance(user_oid, wallet_id, location):
@@ -332,6 +380,7 @@ def add_accounting_record():
         valid, result = validate_date(data["date"])
         if not valid:
             return jsonify({"error": result}), 400
+        time_fields = _time_fields(data, data["date"])
 
         valid, category = validate_category(data["category"])
         if not valid:
@@ -421,6 +470,7 @@ def add_accounting_record():
                     "photos": [],
                     "created_at": datetime.now(),
                     "updated_at": datetime.now(),
+                    **time_fields,
                 }
                 transfer_result = db.accounting_records_collection.insert_one(
                     transfer_doc
@@ -446,6 +496,7 @@ def add_accounting_record():
                 "created_at": datetime.now(),
                 "updated_at": datetime.now(),
                 "user_id": user_oid,
+                **time_fields,
             }
             # 只在有 client_id 時才寫入該欄位；不帶的記錄不含此欄，才不會被 partial unique index 約束。
             if client_id is not None:
@@ -489,6 +540,7 @@ def add_accounting_record():
                 "created_at": datetime.now(),
                 "updated_at": datetime.now(),
                 "user_id": user_oid,
+                **time_fields,
             }
             restricted_result = db.accounting_records_collection.insert_one(
                 restricted_record
@@ -588,6 +640,15 @@ def update_accounting_record(record_id):
                 return jsonify({"error": result}), 400
             update_data["date"] = data["date"]
 
+        # 時間戳：改日期卻沒帶新時間戳時，舊的 occurred_at 已不符日期，直接移除（讀取端會以 date 補）。
+        unset_data = {}
+        final_date = update_data.get("date", existing_record.get("date"))
+        time_fields = _time_fields(data, final_date)
+        if time_fields:
+            update_data.update(time_fields)
+        elif "date" in data and data["date"] != existing_record.get("date"):
+            unset_data = {"occurred_at": "", "tz_offset_min": ""}
+
         if "description" in data:
             valid, description = validate_description(data["description"])
             if not valid:
@@ -611,9 +672,10 @@ def update_accounting_record(record_id):
 
         update_data["updated_at"] = datetime.now()
 
-        result = db.accounting_records_collection.update_one(
-            query, {"$set": update_data}
-        )
+        operations = {"$set": update_data}
+        if unset_data:
+            operations["$unset"] = unset_data
+        result = db.accounting_records_collection.update_one(query, operations)
 
         if result.matched_count == 0:
             return jsonify({"error": "找不到該記錄"}), 404
@@ -819,6 +881,7 @@ def add_transfer_record():
             "photos": [],
             "created_at": datetime.now(),
             "updated_at": datetime.now(),
+            **_time_fields(data, data["date"]),
         }
 
         result = db.accounting_records_collection.insert_one(record)
