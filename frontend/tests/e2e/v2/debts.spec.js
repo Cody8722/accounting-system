@@ -105,6 +105,9 @@ test.describe('v2 欠款', () => {
       method: 'POST',
       body: JSON.stringify({ debt_type: 'borrowed', person: '老王', amount: 150, date: today() }),
     });
+    // 資料是從 API 建的，App 不知道；手機登入後預設就停在帳本，點同一個分頁不會重畫，所以重新載入
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.tabbar', { timeout: 20000 });
     await page.click('[data-nav="ledger"]');
     const payPill = page.locator('[data-open-debts="borrowed"]');
     await expect(payPill).toContainText('150', { timeout: 15000 });
