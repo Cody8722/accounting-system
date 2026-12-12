@@ -14,6 +14,9 @@ import { CATEGORY_TREE, QUICK_LEAVES, categoryMeta, DESKTOP_BREAKPOINT } from '.
 import { showToast, showConfirm, todayStr, escapeHtml, timeStamp } from './utils.js';
 import { emit } from './store.js';
 import { openInvoiceScan } from './invoice.js';
+
+// 電子發票入口暫時隱藏（使用者實際沒在用）；程式保留，改回 true 即恢復。
+const INVOICE_ENTRY_ENABLED = false;
 import { fetchWallets, walletMeta, walletChipsHtml, locationChipsHtml } from './wallet.js';
 import { isOnline, enqueueOutbox, genClientId } from './offline.js';
 import { compressImage, uploadPhotos, openPhotoLightbox } from './photos.js';
@@ -535,13 +538,13 @@ function buildMobile() {
       <div class="segment"><button data-el="expBtn" class="active">支出</button><button data-el="incBtn">收入</button></div>
     </div>
     <div class="noscroll" style="flex:1;overflow-y:auto;min-height:0">
-      <div style="padding:var(--space-base) var(--space-xl) 0">
+      ${INVOICE_ENTRY_ENABLED ? `<div style="padding:var(--space-base) var(--space-xl) 0">
         <button data-el="invoice" style="width:100%;display:flex;align-items:center;gap:11px;background:var(--accent-soft);border:1px solid var(--accent-soft-border);border-radius:13px;padding:var(--space-base) var(--space-emphasis);cursor:pointer;text-align:left">
           <i class="ti ti-qrcode" style="font-size:21px;color:var(--accent)"></i>
           <div style="flex:1"><div style="font-weight:600;font-size:var(--text-emphasis);color:var(--accent-soft-text)">掃描電子發票</div><div style="font-size:var(--text-base);color:var(--muted)">對準 QR 碼自動帶入金額與明細</div></div>
           <i class="ti ti-chevron-right" style="color:var(--accent)"></i>
         </button>
-      </div>
+      </div>` : ''}
       <div style="margin:var(--space-lg) var(--space-xl) 0;background:var(--fill);border:2px solid var(--border);border-radius:18px;padding:18px 0 var(--space-lg);text-align:center">
         <div style="display:flex;align-items:flex-end;justify-content:center;gap:7px">
           <span data-el="sign" style="font-size:30px;font-weight:600;color:var(--expense);align-self:center">−</span>
@@ -605,14 +608,14 @@ function buildDesktop() {
   host.className = 'overlay center';
   host.style.zIndex = '70';
   host.innerHTML = `
-    <div style="width:820px;max-width:94vw;max-height:90vh;background:var(--surface);border-radius:var(--radius-xl);display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow)">
+    <div style="width:${INVOICE_ENTRY_ENABLED ? 820 : 520}px;max-width:94vw;max-height:90vh;background:var(--surface);border-radius:var(--radius-xl);display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow)">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:var(--space-lg) var(--space-xl);border-bottom:1px solid var(--border);flex-shrink:0">
         <span style="font-weight:600;font-size:17px;color:var(--text)">記一筆</span>
         <button class="icon-btn" data-el="cancel"><i class="ti ti-x"></i></button>
       </div>
-      <div style="display:grid;grid-template-columns:1.35fr 1fr;min-height:0;flex:1">
+      <div style="display:grid;grid-template-columns:${INVOICE_ENTRY_ENABLED ? '1.35fr 1fr' : '1fr'};min-height:0;flex:1">
         <!-- 左欄 -->
-        <div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);border-right:1px solid var(--border)">
+        <div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);${INVOICE_ENTRY_ENABLED ? 'border-right:1px solid var(--border)' : ''}">
           <div class="segment" style="margin-bottom:var(--space-lg)"><button data-el="expBtn" class="active">支出</button><button data-el="incBtn">收入</button></div>
           <div style="display:flex;align-items:center;gap:10px;background:var(--fill);border:2px solid var(--border);border-radius:14px;padding:var(--space-emphasis) var(--space-lg);margin-bottom:var(--space-xs)">
             <span data-el="sign" style="font-size:26px;font-weight:600;color:var(--expense)">−</span>
@@ -661,7 +664,7 @@ function buildDesktop() {
           </div>
         </div>
         <!-- 右欄：發票入口 -->
-        <div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);background:var(--bg)">
+        ${INVOICE_ENTRY_ENABLED ? `<div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);background:var(--bg)">
           <div style="font-weight:600;font-size:var(--text-emphasis);color:var(--text);margin-bottom:var(--space-3xs)"><i class="ti ti-qrcode" style="color:var(--accent);margin-right:var(--space-2xs)"></i>電子發票</div>
           <div style="font-size:var(--text-base);color:var(--muted2);margin-bottom:var(--space-emphasis)">輸入號碼或上傳圖片查詢，自動帶入金額與明細</div>
           <input data-el="invNo" class="field" placeholder="發票號碼（如 AB-12345678）" style="margin-bottom:10px">
@@ -671,7 +674,7 @@ function buildDesktop() {
           </label>
           <button data-el="invoice" class="btn-primary" style="width:100%"><i class="ti ti-search"></i> 查詢並帶入</button>
           <div style="font-size:var(--text-base);color:var(--faint);margin-top:var(--space-base);line-height:1.6">※ 品項明細示範用途；正式串接財政部電子發票平台 API 後可帶入實際明細。</div>
-        </div>
+        </div>` : ''}
       </div>
       <div style="padding:var(--space-emphasis) var(--space-xl);border-top:1px solid var(--border);flex-shrink:0">
         <button data-el="save" data-save="1" class="btn-primary" style="width:100%">儲存</button>
