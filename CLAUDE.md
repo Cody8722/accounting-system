@@ -58,7 +58,7 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
   - `stats.py` — 統計、趨勢、期間比較、整合概覽
   - `budget.py` — 預算設定
   - `recurring.py` — 定期收支
-  - `debts.py` — 欠款追蹤（含多人分帳、還款、結清）
+  - `debts.py` — 欠款追蹤（含多人分帳、還款、結清；建立與還款可帶 `wallet_id`／`location`／`category` 把金流記到指定錢包，現金不足回 409）
   - `io.py` — 匯出（CSV/Excel/JSON）、匯入
   - `wallets.py` — 資金錢包 CRUD、餘額（含帳戶×位置雙維度）、受限資金列表、餘額歷史、單一錢包資金流向樹
   - `photos.py` — 記帳記錄照片上傳/刪除/存取、跨記錄照片瀏覽清單
@@ -84,10 +84,11 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
 - **殼層 / 認證**：`main.js`（進入點：主題初始化、登入 gate、掛載 App、SW 註冊）、`router.js`（響應式外殼：手機底部導覽 + FAB／電腦側欄，畫面切換）、`auth.js`（登入/註冊/驗證/登出/改密碼）、`theme.js`（深色/淺色/系統主題）
 - **核心畫面**：`add.js`（記一筆：計算機鍵盤、分類、附加照片、設為定期）、`ledger.js`（帳本/明細：CRUD、排序篩選）、`stats.js`（統計圖表）、`budget.js`（預算卡與進度條）、`charts.js`（自製 SVG 圖表元件）、`dashboard.js` + `pin.js`（電腦版概覽儀表板與卡片釘選，僅桌面）
 - **錢包 / 資金**：`wallet.js`（資金錢包資料層、管理 UI、帳本頁餘額摘要條；含帳戶×位置雙維度、受限資金、資金流向樹）、`lock.js`（手機版明細頁鎖定模式：複選錢包＋分類鎖定，套用到帳本/統計/預算）
-- **照片**：`photos.js`（上傳前壓縮、上傳/刪除、需認證照片 blob URL）、`invoice.js`（電子發票 QR 掃描，記一筆入口之一）
+- **照片**：`photos.js`（上傳前壓縮、上傳/刪除、需認證照片 blob URL）、`invoice.js`（電子發票 QR 掃描；入口已由 `add.js` 的 `INVOICE_ENTRY_ENABLED` 隱藏，程式保留）
 - **離線 / 同步 / 版本**：`offline.js`（IndexedDB 讀取快取 + 線上/離線偵測 + 離線寫入 outbox）、`sync.js`（回連後 outbox FIFO 同步，含照片 FormData 同步）、`version.js`（`APP_VERSION`/更新說明，供「已更新」Toast 與 data-version 閘門比對）
 - **自訂分類**：`categories.js`（載入／本機快取／套用／儲存；啟動時先同步套用快取、再向後端確認）、`category-editor.js`（「我的 → 分類設定」編輯畫面，用到才動態載入）。`config.js` 的 `CATEGORY_TREE`／`QUICK_LEAVES` 是被各模組直接 import 的物件，`applyCategoryConfig()` 只「原地」換內容、不換物件
-- **其他**：`settings.js`（帳戶管理、分類設定入口、定期項目、資料同步、匯出、照片瀏覽入口）
+- **欠款**：`debts.js`（我欠別人／別人欠我：清單、新增、還款收款記到指定錢包與位置；待還金額在手機帳本餘額條另列「可用」扣除；入口「我的 → 欠款」與餘額條「待還／待收」）
+- **其他**：`settings.js`（帳戶管理、分類設定入口、定期項目、欠款入口、資料同步、匯出、照片瀏覽入口）
 
 各模組透過 `window.xxx` 暴露函式供 HTML `onclick` 呼叫，模組間狀態/事件經 `store.js` 解耦。
 
@@ -101,7 +102,7 @@ PWA 相關：`frontend/v2/service-worker.js`（快取策略、版本號控制）
 
 - **後端單元測試**：`backend/tests/`（pytest），使用 `conftest.py` 共享 fixtures，測試時設定 `TESTING=true` 環境變數
 - **前端單元測試**：`frontend/tests/unit/`（Node 內建 `node --test`，非 Jest），測試檔案：`config.test.js`、`invoice.test.js`、`jwt.test.js`、`sync.test.js`
-- **E2E 測試**：`frontend/tests/e2e/v2/`（Playwright），測試檔案：`account-deletion.spec.js`、`auth.spec.js`、`categories.spec.js`、`core.spec.js`、`dataVersion.spec.js`、`offline.spec.js`；同一 spec 內串行執行（避免 MongoDB 帳號資料競爭）
+- **E2E 測試**：`frontend/tests/e2e/v2/`（Playwright），測試檔案：`account-deletion.spec.js`、`auth.spec.js`、`categories.spec.js`、`core.spec.js`、`dataVersion.spec.js`、`debts.spec.js`、`offline.spec.js`；同一 spec 內串行執行（避免 MongoDB 帳號資料競爭）
 
 ---
 
