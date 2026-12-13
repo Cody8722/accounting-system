@@ -54,6 +54,13 @@
   wallet_id: ObjectId,   // 所屬錢包；null 代表「未分類」（相容舊資料，不強制搬遷）
   location: String,      // 'bank'｜'cash'；income 由使用者手動選，expense 由系統依現金餘額自動判斷
   client_id: String,     // 離線同步冪等去重用（可選，≤64 字元）；線上請求通常不帶
+  source_id: ObjectId,   // 從備份還原時換了新 _id 才有：備份裡的原 _id，再次合併同一份備份時用來判重（錢包、欠款、定期、預算同樣可能有此欄位）
+
+  // 記帳時刻（可選；舊記錄沒有，讀取時以 date 補、視為 +480）
+  occurred_at: DateTime, // UTC 時刻；與 tz_offset_min 換算後的本地日期必與 date 相同
+  tz_offset_min: Number, // 記帳當時的時區偏移（分鐘，東為正）
+  // 記帳地點（可選，可為 null；欄位名不用 location，那是銀行／現金）。只存座標、不轉地名
+  geo: { lat: Number, lon: Number, accuracy: Number|null, source: 'gps'|'exif' },
 
   // 僅 type='transfer' 才有：同一帳戶內位置間資金移動，不計入收支統計
   from_location: String, // 'bank'｜'cash'
@@ -68,7 +75,8 @@
   source_restricted_id: ObjectId, // 解鎖後產生的一般收入/支出記錄，回指原本的受限資金記錄
 
   photos: [               // 附加照片 metadata（見「記帳照片」API），檔案存於 PHOTO_STORAGE_PATH
-    { id: String, filename: String, original_filename: String, content_type: String, size_bytes: Number, uploaded_at: String }
+    { id: String, filename: String, original_filename: String, content_type: String, size_bytes: Number, uploaded_at: String,
+      exif: { taken_at: 'YYYY-MM-DDTHH:MM:SS', offset: '+08:00', make: String, model: String } } // exif 可選、各欄位可缺；不含座標
   ],
 
   // 以下三個欄位僅「欠款還款同步寫入」的記錄才有（見 debts 集合）；

@@ -11,12 +11,23 @@
 
 import { apiJson } from './api.js';
 import { CATEGORY_TREE, QUICK_LEAVES, categoryMeta, DESKTOP_BREAKPOINT } from './config.js';
-import { showToast, showConfirm, todayStr, escapeHtml } from './utils.js';
+import { showToast, showConfirm, todayStr, escapeHtml, timeStamp } from './utils.js';
 import { emit } from './store.js';
 import { openInvoiceScan } from './invoice.js';
+
+// 電子發票入口暫時隱藏（使用者實際沒在用）；程式保留，改回 true 即恢復。
+const INVOICE_ENTRY_ENABLED = false;
 import { fetchWallets, walletMeta, walletChipsHtml, locationChipsHtml } from './wallet.js';
 import { isOnline, enqueueOutbox, genClientId } from './offline.js';
 import { compressImage, uploadPhotos, openPhotoLightbox } from './photos.js';
+import { readPhotoExif, takenAtDate, exifForUpload, geoFromExif } from './exif.js';
+import { captureGeo } from './geo.js';
+
+const GEO_QUICK_WAIT_MS = 300; // 定位在這之內回來就一起送；沒回來先存記錄、之後再補座標
+
+function localDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 let host = null;          // 掛載容器（覆蓋層）
 let mode = 'mobile';      // mobile | desktop
@@ -207,10 +218,57 @@ async function addPhotoFiles(fileList) {
   if (room <= 0) { showToast(`單筆記錄最多 ${MAX_PENDING_PHOTOS} 張照片`, 'warning'); return; }
   if (files.length > room) showToast(`最多再加 ${room} 張，已為您選前 ${room} 張`, 'warning');
   for (const file of files.slice(0, room)) {
+    // 壓縮會重新編碼、EXIF 全丟，所以先讀
+    const exif = await readPhotoExif(file);
     const compressed = await compressImage(file);
-    pendingPhotos.push({ file: compressed, url: URL.createObjectURL(compressed) });
+    pendingPhotos.push({ file: compressed, url: URL.createObjectURL(compressed), exif });
+    prefillDateFromPhoto(exif);
   }
   renderPhotoArea();
+}
+
+/** 照片有拍攝時間、日期還是預設的今天、且拍攝日不是今天 → 把日期改成拍攝日（使用者可再改）。 */
+function prefillDateFromPhoto(exif) {
+  const taken = takenAtDate(exif);
+  if (!taken || taken > new Date() || date !== todayStr()) return;
+  const takenDate = localDateStr(taken);
+  if (takenDate === date) return;
+  date = takenDate;
+  host?.querySelectorAll('[data-el="date"]').forEach((el) => { el.value = date; });
+  showToast(`已依照片拍攝時間把日期改成 ${date}，可再修改`, 'info');
+}
+
+/** 有照片拍攝時間、且與所選日期同一天時，用它當記帳時刻（比按儲存的時間準）。 */
+function photoTakenAt() {
+  for (const p of pendingPhotos) {
+    const taken = takenAtDate(p.exif);
+    if (taken && localDateStr(taken) === date) return taken;
+  }
+  return null;
+}
+
+/** 第一張有座標的照片 → geo（拍照當下的位置，比按儲存時準）。 */
+function photoGeo() {
+  for (const p of pendingPhotos) {
+    const geo = geoFromExif(p.exif);
+    if (geo) return geo;
+  }
+  return null;
+}
+
+/** 等定位最多 GEO_QUICK_WAIT_MS；沒回來回 undefined（之後由 patchGeoLater 補）。 */
+function quickGeo(promise) {
+  if (!promise) return Promise.resolve(null);
+  return Promise.race([promise, new Promise((r) => setTimeout(() => r(undefined), GEO_QUICK_WAIT_MS))]);
+}
+
+/** 記錄已存、定位晚到：補寫座標。失敗不打擾使用者（座標只是附加資訊）。 */
+function patchGeoLater(promise, recordId) {
+  if (!promise || !recordId) return;
+  promise.then((geo) => {
+    if (!geo) return;
+    apiJson(`/admin/api/accounting/records/${recordId}`, { method: 'PUT', body: JSON.stringify({ geo }) }).catch(() => {});
+  });
 }
 
 function removePhotoAt(i) {
@@ -378,7 +436,7 @@ async function uploadPendingPhotosIfAny(recordId) {
     return;
   }
   try {
-    await uploadPhotos(recordId, pendingPhotos.map((p) => p.file));
+    await uploadPhotos(recordId, pendingPhotos.map((p) => p.file), pendingPhotos.map((p) => exifForUpload(p.exif)));
   } catch (e) {
     showToast('記錄已新增，但照片上傳失敗：' + e.message, 'error');
   }
@@ -419,12 +477,19 @@ async function save() {
   if (!category) { showToast('請選擇分類', 'warning'); return; }
   if (type === 'income' && !location) { showToast('請選擇位置', 'warning'); return; }
 
-  const payload = { type, amount: amount || 0, category, date, description: note, expense_type: null, wallet_id: walletId };
+  const payload = { type, amount: amount || 0, category, date, description: note, expense_type: null, wallet_id: walletId, ...timeStamp(date, photoTakenAt() || new Date()) };
   if (type === 'income') payload.location = location;
   if (hasSplit) {
     payload.restricted_amount = restrictedAmount;
     payload.restricted_description = restrictedNote;
   }
+
+  // 地點：照片有座標就用照片的；否則（設定有開時）按儲存當下定位一次，不擋儲存
+  const exifGeo = photoGeo();
+  const geoPromise = exifGeo ? null : captureGeo();
+  const quick = exifGeo || await quickGeo(geoPromise);
+  if (quick) payload.geo = quick;
+  const lateGeo = quick === undefined ? geoPromise : null;
 
   // 離線：只支援一般收入/支出；拆分（受限資金）、定期、照片（需連線上傳）都需連線
   if (!isOnline()) {
@@ -441,6 +506,7 @@ async function save() {
 
   try {
     const data = await apiJson('/admin/api/accounting/records', { method: 'POST', body: JSON.stringify(payload) });
+    patchGeoLater(lateGeo, data.id);
     await finishSave(amount || 0, hasSplit, data.id);
   } catch (e) {
     // 支出現金不足：後端回 409 附帶提領試算，跳確認框，確認後帶 confirm_withdrawal 重送
@@ -452,6 +518,7 @@ async function save() {
           method: 'POST',
           body: JSON.stringify({ ...payload, confirm_withdrawal: true }),
         });
+        patchGeoLater(lateGeo, data2.id);
         await finishSave(amount, hasSplit, data2.id);
       } catch (e2) {
         showToast(e2.message, 'error');
@@ -535,13 +602,13 @@ function buildMobile() {
       <div class="segment"><button data-el="expBtn" class="active">支出</button><button data-el="incBtn">收入</button></div>
     </div>
     <div class="noscroll" style="flex:1;overflow-y:auto;min-height:0">
-      <div style="padding:var(--space-base) var(--space-xl) 0">
+      ${INVOICE_ENTRY_ENABLED ? `<div style="padding:var(--space-base) var(--space-xl) 0">
         <button data-el="invoice" style="width:100%;display:flex;align-items:center;gap:11px;background:var(--accent-soft);border:1px solid var(--accent-soft-border);border-radius:13px;padding:var(--space-base) var(--space-emphasis);cursor:pointer;text-align:left">
           <i class="ti ti-qrcode" style="font-size:21px;color:var(--accent)"></i>
           <div style="flex:1"><div style="font-weight:600;font-size:var(--text-emphasis);color:var(--accent-soft-text)">掃描電子發票</div><div style="font-size:var(--text-base);color:var(--muted)">對準 QR 碼自動帶入金額與明細</div></div>
           <i class="ti ti-chevron-right" style="color:var(--accent)"></i>
         </button>
-      </div>
+      </div>` : ''}
       <div style="margin:var(--space-lg) var(--space-xl) 0;background:var(--fill);border:2px solid var(--border);border-radius:18px;padding:18px 0 var(--space-lg);text-align:center">
         <div style="display:flex;align-items:flex-end;justify-content:center;gap:7px">
           <span data-el="sign" style="font-size:30px;font-weight:600;color:var(--expense);align-self:center">−</span>
@@ -605,14 +672,14 @@ function buildDesktop() {
   host.className = 'overlay center';
   host.style.zIndex = '70';
   host.innerHTML = `
-    <div style="width:820px;max-width:94vw;max-height:90vh;background:var(--surface);border-radius:var(--radius-xl);display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow)">
+    <div style="width:${INVOICE_ENTRY_ENABLED ? 820 : 520}px;max-width:94vw;max-height:90vh;background:var(--surface);border-radius:var(--radius-xl);display:flex;flex-direction:column;overflow:hidden;box-shadow:var(--shadow)">
       <div style="display:flex;align-items:center;justify-content:space-between;padding:var(--space-lg) var(--space-xl);border-bottom:1px solid var(--border);flex-shrink:0">
         <span style="font-weight:600;font-size:17px;color:var(--text)">記一筆</span>
         <button class="icon-btn" data-el="cancel"><i class="ti ti-x"></i></button>
       </div>
-      <div style="display:grid;grid-template-columns:1.35fr 1fr;min-height:0;flex:1">
+      <div style="display:grid;grid-template-columns:${INVOICE_ENTRY_ENABLED ? '1.35fr 1fr' : '1fr'};min-height:0;flex:1">
         <!-- 左欄 -->
-        <div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);border-right:1px solid var(--border)">
+        <div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);${INVOICE_ENTRY_ENABLED ? 'border-right:1px solid var(--border)' : ''}">
           <div class="segment" style="margin-bottom:var(--space-lg)"><button data-el="expBtn" class="active">支出</button><button data-el="incBtn">收入</button></div>
           <div style="display:flex;align-items:center;gap:10px;background:var(--fill);border:2px solid var(--border);border-radius:14px;padding:var(--space-emphasis) var(--space-lg);margin-bottom:var(--space-xs)">
             <span data-el="sign" style="font-size:26px;font-weight:600;color:var(--expense)">−</span>
@@ -661,7 +728,7 @@ function buildDesktop() {
           </div>
         </div>
         <!-- 右欄：發票入口 -->
-        <div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);background:var(--bg)">
+        ${INVOICE_ENTRY_ENABLED ? `<div class="noscroll" style="overflow-y:auto;padding:var(--space-xl);background:var(--bg)">
           <div style="font-weight:600;font-size:var(--text-emphasis);color:var(--text);margin-bottom:var(--space-3xs)"><i class="ti ti-qrcode" style="color:var(--accent);margin-right:var(--space-2xs)"></i>電子發票</div>
           <div style="font-size:var(--text-base);color:var(--muted2);margin-bottom:var(--space-emphasis)">輸入號碼或上傳圖片查詢，自動帶入金額與明細</div>
           <input data-el="invNo" class="field" placeholder="發票號碼（如 AB-12345678）" style="margin-bottom:10px">
@@ -671,7 +738,7 @@ function buildDesktop() {
           </label>
           <button data-el="invoice" class="btn-primary" style="width:100%"><i class="ti ti-search"></i> 查詢並帶入</button>
           <div style="font-size:var(--text-base);color:var(--faint);margin-top:var(--space-base);line-height:1.6">※ 品項明細示範用途；正式串接財政部電子發票平台 API 後可帶入實際明細。</div>
-        </div>
+        </div>` : ''}
       </div>
       <div style="padding:var(--space-emphasis) var(--space-xl);border-top:1px solid var(--border);flex-shrink:0">
         <button data-el="save" data-save="1" class="btn-primary" style="width:100%">儲存</button>

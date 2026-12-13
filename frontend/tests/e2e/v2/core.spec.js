@@ -60,6 +60,28 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.desktop-main')).toContainText('137', { timeout: 10000 });
   });
 
+  test('記一筆會帶上時間戳：後端存有 occurred_at 與 tz_offset_min', async ({ page }) => {
+    await gotoLedger(page);
+    await page.click('[data-el="add"]');
+    await page.waitForSelector('.overlay.center [data-el="save"]', { timeout: 10000 });
+    await page.fill('.overlay.center [data-el="amountInput"]', '246');
+    await page.click('.overlay.center [data-leaf="早餐"]');
+    await page.click('.overlay.center [data-el="save"]');
+    await confirmWithdrawalIfNeeded(page);
+    await page.waitForSelector('.overlay.center', { state: 'detached', timeout: 10000 });
+    await expect(page.locator('.desktop-main')).toContainText('246', { timeout: 10000 });
+
+    const token = await authToken(page);
+    const res = await fetch(`${BACKEND}/admin/api/accounting/records?limit=100`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const { records } = await res.json();
+    const rec = records.find((r) => r.amount === 246);
+    expect(rec).toBeTruthy();
+    expect(rec.occurred_at).toBeTruthy();
+    expect(typeof rec.tz_offset_min).toBe('number');
+  });
+
   test('再開記一筆：記住上次分類並自動聚焦金額欄', async ({ page }) => {
     await addRecordDesktop(page, '318', '晚餐');
     await page.click('[data-el="add"]');
@@ -133,16 +155,11 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.desktop-main')).toContainText('3,000', { timeout: 10000 });
   });
 
-  test('發票手動輸入：金額帶入記帳表單', async ({ page }) => {
+  test('記一筆不顯示電子發票入口（已隱藏）', async ({ page }) => {
     await page.click('[data-el="add"]');
     await page.waitForSelector('.overlay.center [data-el="save"]', { timeout: 10000 });
-    await page.click('.overlay.center [data-el="invoice"]');   // 桌面右欄「查詢並帶入」
-    await page.waitForSelector('[data-el="manual"]', { timeout: 10000 });
-    await page.click('[data-el="manual"]');
-    await page.waitForSelector('[data-el="amt"]', { timeout: 10000 });
-    await page.fill('[data-el="amt"]', '579');
-    await page.click('[data-el="ok"]');
-    await expect(page.locator('.overlay.center [data-el="amountInput"]')).toHaveValue('579', { timeout: 10000 });
+    await expect(page.locator('.overlay.center [data-el="invoice"]')).toHaveCount(0);
+    await expect(page.locator('.overlay.center')).not.toContainText('電子發票');
   });
 
   test('統計 / 預算 / 設定 皆可渲染', async ({ page }) => {

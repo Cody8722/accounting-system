@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.22.2';
-export const RELEASE_NOTE = '封存錢包的記錄會標示「已封存」，編輯時一開始就看得到並鎖住';
+export const APP_VERSION = '1.25.0';
+export const RELEASE_NOTE = '「我的」新增「匯入備份」：JSON 備份改為完整備份（含錢包、欠款、定期、預算），可合併或整批還原';

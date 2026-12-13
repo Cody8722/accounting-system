@@ -5,7 +5,9 @@
 
 import { apiJson } from './api.js';
 import { CATEGORY_TREE, categoryMeta } from './config.js';
-import { fmtMoney, escapeHtml, showToast, showConfirm, todayStr } from './utils.js';
+import { fmtMoney, escapeHtml, showToast, showConfirm, todayStr, timeStamp } from './utils.js';
+import { readPhotoExif, exifForUpload } from './exif.js';
+import { geoText } from './geo.js';
 import { state, monthRange, shiftMonth, emit, on } from './store.js';
 import { openAdd } from './add.js';
 import { walletBalanceStripHtml, walletChipsHtml, walletOnlyChipsHtml, locationChipsHtml, LOCATION_META, walletMeta, fetchWallets, fetchArchivedWalletIds, isRecordArchived } from './wallet.js';
@@ -157,6 +159,7 @@ export async function renderLedgerMobile(container) {
   head.querySelector('[data-el="theme"]').onclick = () => import('./theme.js').then((m) => m.cycleTheme());
   head.querySelector('[data-el="lock"]').onclick = () => openLockPicker();
   bindLockBadge(head);
+  head.querySelectorAll('[data-open-debts]').forEach((b) => b.onclick = () => import('./debts.js').then((m) => m.openDebts(b.dataset.openDebts)));
 
   if (!items.length) { list.innerHTML = `<div style="text-align:center;color:var(--muted2);padding:50px 0"><i class="ti ti-notebook" style="font-size:40px;color:var(--faint)"></i><div style="margin-top:10px;font-size:var(--text-emphasis)">本月尚無記錄</div></div>`; return; }
 
@@ -351,6 +354,7 @@ function openEditIncomeExpense(record) {
       <input data-el="date" type="date" class="field" style="margin:var(--space-2xs) 0 var(--space-emphasis)" value="${record.date}">
       <label style="font-size:13px;color:var(--muted2)">備註</label>
       <input data-el="note" class="field" style="margin:var(--space-2xs) 0 18px" value="${escapeHtml(record.description || '')}">
+      ${geoText(record.geo) ? `<div data-el="geo" style="display:flex;align-items:center;gap:var(--space-2xs);font-size:13px;color:var(--muted2);margin:-6px 0 var(--space-emphasis)"><i class="ti ti-map-pin"></i>${escapeHtml(geoText(record.geo))}</div>` : ''}
       <label style="font-size:13px;color:var(--muted2)">照片</label>
       <div data-el="photoArea" style="display:flex;flex-wrap:wrap;gap:var(--space-xs);margin:var(--space-2xs) 0 18px"></div>
       <div style="display:flex;gap:10px">
@@ -441,9 +445,10 @@ function openEditIncomeExpense(record) {
     if (!files.length) return;
     for (const file of files) {
       try {
+        const exif = await readPhotoExif(file); // 壓縮會丟掉 EXIF，先讀
         const compressed = await compressImage(file);
         if (!isOnline()) { await queuePhotoOffline(compressed); continue; }
-        const uploaded = await uploadPhotos(id, [compressed]);
+        const uploaded = await uploadPhotos(id, [compressed], [exifForUpload(exif)]);
         photos.push({ ...uploaded[0], url: null });
       } catch (e) {
         showToast('上傳照片失敗：' + e.message, 'error');
@@ -513,6 +518,8 @@ function openEditIncomeExpense(record) {
       expense_type: record.expense_type || null,
       wallet_id: curWalletId,
     };
+    // 只有改了日期才重送時間戳：沒改日期時保留原本記下的時刻
+    if (body.date !== record.date) Object.assign(body, timeStamp(body.date));
     if (!body.amount || body.amount <= 0) { showToast('金額須大於 0', 'warning'); return; }
     if (curType === 'income') {
       if (!curLocation) { showToast('請選擇位置', 'warning'); return; }
@@ -602,6 +609,7 @@ function openEditTransfer(record) {
       description: ov.querySelector('[data-el="note"]').value,
       wallet_id: curWalletId,
     };
+    if (body.date !== record.date) Object.assign(body, timeStamp(body.date));
     if (!body.amount || body.amount <= 0) { showToast('金額須大於 0', 'warning'); return; }
     if (!isOnline()) { showToast('編輯已同步記錄需連線', 'warning'); return; }
     try {

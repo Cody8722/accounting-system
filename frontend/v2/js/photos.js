@@ -46,10 +46,14 @@ export async function compressImage(file) {
   }
 }
 
-/** 上傳一或多張照片到指定記錄。files 為呼叫端已 compressImage() 過的 File[]。 */
-export async function uploadPhotos(recordId, files) {
+/** 上傳一或多張照片到指定記錄。files 為呼叫端已 compressImage() 過的 File[]；
+ * exifs（可選）是壓縮前讀出的 EXIF，與 files 同順序，每張送一個 JSON 字串（沒有就送 {}）。 */
+export async function uploadPhotos(recordId, files, exifs = null) {
   const form = new FormData();
-  files.forEach((f) => form.append('photos', f));
+  files.forEach((f, i) => {
+    form.append('photos', f);
+    if (exifs) form.append('exif', JSON.stringify(exifs[i] || {}));
+  });
   const res = await apiCall(`/admin/api/accounting/records/${recordId}/photos`, {
     method: 'POST',
     body: form,
