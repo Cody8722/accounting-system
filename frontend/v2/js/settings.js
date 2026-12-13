@@ -226,6 +226,71 @@ function openExport() {
   };
 }
 
+// 後端 MAX_CONTENT_LENGTH 是 16MB；留一點餘裕，太大的檔先在前端擋下
+const MAX_IMPORT_BYTES = 15 * 1024 * 1024;
+const IMPORT_KINDS = [
+  ['records', '記錄'], ['wallets', '錢包'], ['debts', '欠款'], ['recurring', '定期'], ['budget', '預算'],
+];
+
+function importSummaryHtml(result) {
+  const details = result.details || { records: result };
+  const rows = IMPORT_KINDS.filter(([k]) => details[k]).map(([k, label]) => {
+    const d = details[k];
+    return `<div class="list-row"><span style="flex:1;color:var(--muted)">${label}</span>
+      <span class="mono" style="font-size:13px;color:var(--text2)">新增 ${d.imported}・重複 ${d.duplicates}・無效 ${d.invalid}</span></div>`;
+  }).join('');
+  return `<div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-lg)" data-el="summary">${rows}</div>`;
+}
+
+/** 匯入備份：選 JSON 檔 → 選「合併」或「整批還原」→ 上傳。完整備份（2.0）兩種都可，
+ * 舊格式只能合併（後端會擋）。整批還原會清掉目前資料，送出前再確認一次。 */
+function openImport() {
+  const ov = sheet('匯入備份', `
+    <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">備份檔（「匯出報表 → JSON 備份」下載的 .json）</div>
+    <input type="file" accept=".json,application/json" data-el="file" class="field" style="margin-bottom:var(--space-emphasis)">
+    <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">方式</div>
+    <div class="segment" data-el="mode" style="margin-bottom:var(--space-xs)"><button data-m="merge" class="active">合併</button><button data-m="replace">整批還原</button></div>
+    <div data-el="modeHint" style="font-size:13px;color:var(--muted2);margin-bottom:18px;line-height:1.5"></div>
+    <button class="btn-primary" data-el="go" style="width:100%"><i class="ti ti-file-import"></i> 匯入</button>
+    <div data-el="result" style="margin-top:var(--space-lg)"></div>`);
+  const HINTS = {
+    merge: '把備份加進目前的資料；已經有的不會重複加入。',
+    replace: '<span style="color:var(--expense)">先刪除目前所有記錄、錢包、預算、定期、欠款，再換成備份的內容。</span>舊格式備份不能用這個方式。',
+  };
+  let mode = 'merge';
+  const renderMode = () => {
+    ov.querySelectorAll('[data-m]').forEach((x) => x.classList.toggle('active', x.dataset.m === mode));
+    ov.querySelector('[data-el="modeHint"]').innerHTML = HINTS[mode];
+  };
+  renderMode();
+  ov.querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { mode = b.dataset.m; renderMode(); });
+
+  const go = ov.querySelector('[data-el="go"]');
+  go.onclick = async () => {
+    const file = ov.querySelector('[data-el="file"]').files[0];
+    if (!file) { showToast('請先選擇備份檔', 'warning'); return; }
+    if (file.size > MAX_IMPORT_BYTES) { showToast('檔案超過 15MB，無法匯入', 'warning'); return; }
+    if (!isOnline()) { showToast('匯入需要連線', 'warning'); return; }
+    if (mode === 'replace' && !(await showConfirm('整批還原會先刪除目前所有資料，確定要繼續？', { confirmText: '刪除並還原' }))) return;
+    go.disabled = true;
+    try {
+      const text = await file.text();
+      const res = await apiCall(`/admin/api/accounting/import?mode=${mode}`, { method: 'POST', body: text });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '匯入失敗');
+      ov.querySelector('[data-el="result"]').innerHTML = `${importSummaryHtml(data)}
+        <button class="btn-primary" data-el="reload" style="width:100%">完成並重新載入</button>`;
+      ov.querySelector('[data-el="reload"]').onclick = () => location.reload();
+      emit('records:changed');
+      showToast('匯入完成', 'success');
+    } catch (e) {
+      showToast(e.message, 'error');
+    } finally {
+      go.disabled = false;
+    }
+  };
+}
+
 /** 照片瀏覽介面（功能性版本，視覺細節之後再調整）：跨記錄縮圖網格，分頁
  * 用「載入更多」，點縮圖先全螢幕放大看圖，放大檢視裡再點「查看記錄」才跳轉
  * 到對應記帳記錄的編輯視窗。 */
@@ -408,6 +473,7 @@ async function render(container, mode) {
     ${menuGroup([
       { act: 'sync', icon: 'ti-refresh', label: '資料同步', extra: isOnline() ? '已同步' : '離線', extraEl: 'sync-status' },
       { act: 'export', icon: 'ti-file-export', label: '匯出報表' },
+      { act: 'import', icon: 'ti-file-import', label: '匯入備份' },
       { act: 'reminder', icon: 'ti-bell', label: '記帳提醒' },
       { act: 'geo', icon: 'ti-map-pin', label: '記帳時記錄位置', extra: geoEnabled() ? '開' : '關', extraEl: 'geo-status' },
     ])}
@@ -428,6 +494,7 @@ async function render(container, mode) {
       else if (act === 'debts') openDebts();
       else if (act === 'photos') openPhotoGallery();
       else if (act === 'export') openExport();
+      else if (act === 'import') openImport();
       else if (act === 'reminder') openReminder();
       else if (act === 'geo') toggleGeo(inner);
       else if (act === 'sync') showToast(isOnline() ? '資料即時同步至雲端，免手動備份' : '目前離線，顯示本地快取；恢復連線後會即時同步', 'info');
