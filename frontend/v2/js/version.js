@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.24.0';
-export const RELEASE_NOTE = '照片會記下拍攝時間與相機；可在「我的」打開「記帳時記錄位置」，記帳時一併存座標';
+export const APP_VERSION = '1.25.0';
+export const RELEASE_NOTE = '「我的」新增「匯入備份」：JSON 備份改為完整備份（含錢包、欠款、定期、預算），可合併或整批還原';
