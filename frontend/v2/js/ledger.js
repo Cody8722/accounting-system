@@ -157,6 +157,7 @@ export async function renderLedgerMobile(container) {
   head.querySelector('[data-el="theme"]').onclick = () => import('./theme.js').then((m) => m.cycleTheme());
   head.querySelector('[data-el="lock"]').onclick = () => openLockPicker();
   bindLockBadge(head);
+  head.querySelectorAll('[data-open-debts]').forEach((b) => b.onclick = () => import('./debts.js').then((m) => m.openDebts(b.dataset.openDebts)));
 
   if (!items.length) { list.innerHTML = `<div style="text-align:center;color:var(--muted2);padding:50px 0"><i class="ti ti-notebook" style="font-size:40px;color:var(--faint)"></i><div style="margin-top:10px;font-size:var(--text-emphasis)">本月尚無記錄</div></div>`; return; }
 

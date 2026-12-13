@@ -13,6 +13,7 @@ import { openWalletManager, fetchWallets, walletsCache, walletMeta, walletChipsH
 import { isOnline } from './offline.js';
 import { fetchPhotoGallery, fetchPhotoUrl, openPhotoLightbox } from './photos.js';
 import { openEditById } from './ledger.js';
+import { openDebts, fetchDebtTotals, debtCountText } from './debts.js';
 
 function sheet(title, bodyHtml) {
   const ov = document.createElement('div');
@@ -360,6 +361,7 @@ async function render(container, mode) {
   const initial = (user.name || 'U').slice(0, 1);
   let recurCount = '';
   try { const rc = await apiJson('/admin/api/recurring'); recurCount = `${rc.length} 項`; } catch { /* 忽略 */ }
+  const debtCount = debtCountText(await fetchDebtTotals());
 
   const inner = document.createElement('div');
   inner.innerHTML = `
@@ -372,6 +374,7 @@ async function render(container, mode) {
       { act: 'wallet', icon: 'ti-coin', label: '錢包管理' },
       { act: 'category', icon: 'ti-category', label: '分類設定' },
       { act: 'recurring', icon: 'ti-repeat', label: '定期項目', extra: recurCount, extraEl: 'recur-count' },
+      { act: 'debts', icon: 'ti-arrows-exchange', label: '欠款', extra: debtCount || ' ', extraEl: 'debt-count' },
       { act: 'photos', icon: 'ti-photo', label: '照片' },
     ])}
     ${menuGroup([
@@ -393,6 +396,7 @@ async function render(container, mode) {
       else if (act === 'wallet') openWalletManager();
       else if (act === 'category') openCategory();
       else if (act === 'recurring') openRecurring();
+      else if (act === 'debts') openDebts();
       else if (act === 'photos') openPhotoGallery();
       else if (act === 'export') openExport();
       else if (act === 'reminder') openReminder();

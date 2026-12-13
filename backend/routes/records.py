@@ -1001,7 +1001,7 @@ def _collection_signature(collection, user_oid):
 
 
 def _compute_data_version(user_id):
-    """對 records/budget/recurring/wallets 各取 count + max(updated_at)，串接後算
+    """對 records/budget/recurring/wallets/debts 各取 count + max(updated_at)，串接後算
     MD5 作為使用者的資料版本簽章。由實際資料算出、自我修正：任一集合的新增（count
     變）、修改（max_updated 變）、刪除（count 變）都會改變此值。全域單一簽章，不細分
     月份/查詢條件，避免前端某些查詢條件遺漏更新（見離線同步 Phase 相關規劃）。
@@ -1017,6 +1017,7 @@ def _compute_data_version(user_id):
         ("budget", db.accounting_budget_collection),
         ("recurring", db.recurring_collection),
         ("wallets", db.wallets_collection),
+        ("debts", db.debts_collection),
     ):
         count, max_updated = _collection_signature(collection, user_oid)
         ts = max_updated.isoformat() if max_updated else "none"

@@ -1,7 +1,7 @@
 """
 test_data_version.py — GET /admin/api/accounting/data-version（輕量更新檢查）。
 
-驗證重點：資料版本簽章（衍生自 records/budget/recurring/wallets 各自的
+驗證重點：資料版本簽章（衍生自 records/budget/recurring/wallets/debts 各自的
 count + max(updated_at)）對任一集合的新增/修改/刪除皆敏感；無變更時穩定不變；
 不同使用者的版本互不影響（隔離性）。
 """
@@ -179,6 +179,32 @@ class TestDataVersionSensitivity:
         )
         v2 = _version(client, auth_token)
         assert v2 != v1, "更新錢包後版本應改變"
+
+    def test_changes_on_debt_create_settle_repay(self, client, auth_token):
+        """欠款畫面讀 /admin/api/debts 會走快取；欠款異動（含不產生記帳的結清）要改版本。"""
+        h = {"Authorization": f"Bearer {auth_token}"}
+        v0 = _version(client, auth_token)
+        r = client.post(
+            "/admin/api/debts",
+            json={"debt_type": "borrowed", "person": "版本測試", "amount": 100},
+            headers=h,
+        )
+        assert r.status_code == 201
+        debt_id = r.get_json()["id"]
+        v1 = _version(client, auth_token)
+        assert v1 != v0, "新增欠款後版本應改變"
+
+        _tick()
+        client.post(f"/admin/api/debts/{debt_id}/settle", headers=h)
+        v2 = _version(client, auth_token)
+        assert v2 != v1, "標記結清（不產生記帳）後版本應改變"
+
+        _tick()
+        client.post(f"/admin/api/debts/{debt_id}/settle", headers=h)
+        _tick()
+        client.post(f"/admin/api/debts/{debt_id}/repay", json={"amount": 10}, headers=h)
+        v3 = _version(client, auth_token)
+        assert v3 != v2, "還款後版本應改變"
 
 
 def test_data_version_requires_auth(client):

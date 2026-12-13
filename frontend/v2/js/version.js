@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.22.4';
-export const RELEASE_NOTE = '記一筆畫面拿掉電子發票入口，版面更精簡';
+export const APP_VERSION = '1.23.0';
+export const RELEASE_NOTE = '新增欠款：記下我欠別人／別人欠我，待還金額會從可用金額扣掉，還款可選錢包與銀行／現金';
