@@ -1,22 +1,25 @@
 """
 routes/io.py — 匯出 / 匯入 API
 
-GET  /admin/api/accounting/export  匯出記帳記錄（CSV / Excel / JSON）
-POST /admin/api/accounting/import  從 JSON 備份匯入記帳記錄
+GET  /admin/api/accounting/export  匯出記帳記錄（CSV / Excel）或完整備份（JSON，格式 2.0）
+POST /admin/api/accounting/import  匯入 JSON 備份：
+     - 格式 2.0（完整備份）：`?mode=merge`（預設，合併）或 `?mode=replace`（整批還原）
+     - 舊格式 1.0（只有記錄六個欄位）：只能合併
 """
 
 import csv
-import json
 import logging
 from datetime import datetime
 from io import BytesIO, StringIO
 from urllib.parse import quote
 
 import openpyxl
-from bson import ObjectId
+from bson import ObjectId, json_util
+from bson.json_util import RELAXED_JSON_OPTIONS
 from flask import Blueprint, Response, jsonify, request
 from openpyxl.styles import Alignment, Font, PatternFill
 
+import backup
 import db
 from extensions import (
     _cache_invalidate_user,
@@ -34,6 +37,10 @@ bp = Blueprint("io", __name__)
 
 # 單次匯入的筆數上限（每筆要查重再寫入，過多會長時間卡住後端）
 MAX_IMPORT_RECORDS = 20000
+
+# 備份 JSON 的 ObjectId／時間用 Extended JSON（{"$oid"}、{"$date"}）表示，讀回來是
+# naive UTC datetime，與資料庫存的一致
+BACKUP_JSON_OPTIONS = RELAXED_JSON_OPTIONS.with_options(tz_aware=False)
 
 # 試算表會把這些開頭的儲存格當公式執行（\t、\r 是繞過檢查的常見手法）
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -98,27 +105,16 @@ def export_accounting_records():
             filename_base += f"_{datetime.now().strftime('%Y%m%d')}"
 
         if export_format == "json":
-            backup_records = []
-            for record in raw_records:
-                backup_records.append(
-                    {
-                        "type": record.get("type", ""),
-                        "amount": record.get("amount", 0),
-                        "category": record.get("category", ""),
-                        "date": record.get("date", ""),
-                        "description": record.get("description", ""),
-                        "expense_type": record.get("expense_type", ""),
-                    }
-                )
-            backup_data = {
-                "version": "1.0",
-                "exported_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-                "count": record_count,
-                "records": backup_records,
-            }
+            backup_data = backup.build_backup(ObjectId(request.user_id))
+            record_count = backup_data["count"]
             filename = filename_base + ".json"
             response = Response(
-                json.dumps(backup_data, ensure_ascii=False, indent=2).encode("utf-8"),
+                json_util.dumps(
+                    backup_data,
+                    json_options=BACKUP_JSON_OPTIONS,
+                    ensure_ascii=False,
+                    indent=2,
+                ).encode("utf-8"),
                 mimetype="application/json",
                 headers={
                     "Content-Disposition": f"attachment; filename=\"backup.json\"; filename*=UTF-8''{quote(filename)}",
@@ -255,10 +251,52 @@ def import_accounting_records():
         return jsonify({"error": "資料庫未初始化"}), 500
 
     try:
-        # silent=True：壞 JSON 回 None → 走下面的 400「格式錯誤」，
-        # 不是丟 BadRequest 被這個函式的 except Exception 吞成 500
-        data = request.get_json(silent=True)
-        if not data or "records" not in data or not isinstance(data["records"], list):
+        # 用 json_util 解析，格式 2.0 的 {"$oid"}／{"$date"} 才能還原成 ObjectId／datetime。
+        # 壞 JSON 回 400「格式錯誤」，不被下面的 except Exception 吞成 500
+        try:
+            data = json_util.loads(
+                request.get_data(as_text=True), json_options=BACKUP_JSON_OPTIONS
+            )
+        except Exception:
+            data = None
+        mode = request.args.get("mode", "merge")
+        if mode not in backup.MODES:
+            return jsonify({"error": "匯入模式必須是 merge 或 replace"}), 400
+
+        if backup.is_v2(data):
+            user_oid = ObjectId(request.user_id)
+            try:
+                stats = backup.restore_backup(data, user_oid, mode, MAX_IMPORT_RECORDS)
+            except backup.BackupError as e:
+                return jsonify({"error": str(e)}), 400
+            _cache_invalidate_user(request.user_id)
+            rec = stats["records"]
+            logger.info(f"還原備份 (mode={mode}): {stats} (user: {request.email})")
+            return (
+                jsonify(
+                    {
+                        "version": backup.BACKUP_VERSION,
+                        "mode": mode,
+                        "imported": rec["imported"],
+                        "duplicates": rec["duplicates"],
+                        "invalid": rec["invalid"],
+                        "total": sum(rec.values()),
+                        "details": stats,
+                    }
+                ),
+                200,
+            )
+
+        if mode != "merge":
+            return (
+                jsonify({"error": "舊格式備份只能合併，不能整批還原"}),
+                400,
+            )
+        if (
+            not isinstance(data, dict)
+            or "records" not in data
+            or not isinstance(data["records"], list)
+        ):
             return jsonify({"error": "格式錯誤：需要包含 records 陣列"}), 400
         if len(data["records"]) > MAX_IMPORT_RECORDS:
             return (
@@ -288,6 +326,10 @@ def import_accounting_records():
             valid_date, _ = validate_date(date)
             # 分類只收字串，並存整理（去頭尾空白）後的值
             valid_category, clean_category = validate_category(category)
+
+            # 舊格式沒有銀行／現金與配對資訊，轉帳、受限資金寫進來會是壞資料
+            if record_type in ("transfer", "restricted"):
+                valid_type = False
 
             if not (valid_type and valid_amount and valid_date and valid_category):
                 invalid += 1

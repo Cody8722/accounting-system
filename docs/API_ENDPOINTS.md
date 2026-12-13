@@ -109,4 +109,4 @@ Token 有效期：**7 天**。過期後需重新登入。
 | `GET` | `/admin/api/accounting/records/<id>/photos/<photo_id>` | 取得照片本體 |
 | `GET` | `/admin/api/accounting/photos` | 跨記錄的照片瀏覽清單（分頁，新到舊） |
 
-匯出/匯入（需 Token）：`GET /admin/api/accounting/export`（支援 `format=csv/xlsx/json`）、`POST /admin/api/accounting/import`（JSON 備份還原）。
+匯出/匯入（需 Token）：`GET /admin/api/accounting/export`（支援 `format=csv/xlsx/json`）、`POST /admin/api/accounting/import`（JSON 備份還原；完整備份 2.0 可帶 `?mode=merge|replace`）。

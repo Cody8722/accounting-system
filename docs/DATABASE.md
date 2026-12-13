@@ -54,6 +54,7 @@
   wallet_id: ObjectId,   // 所屬錢包；null 代表「未分類」（相容舊資料，不強制搬遷）
   location: String,      // 'bank'｜'cash'；income 由使用者手動選，expense 由系統依現金餘額自動判斷
   client_id: String,     // 離線同步冪等去重用（可選，≤64 字元）；線上請求通常不帶
+  source_id: ObjectId,   // 從備份還原時換了新 _id 才有：備份裡的原 _id，再次合併同一份備份時用來判重（錢包、欠款、定期、預算同樣可能有此欄位）
 
   // 記帳時刻（可選；舊記錄沒有，讀取時以 date 補、視為 +480）
   occurred_at: DateTime, // UTC 時刻；與 tz_offset_min 換算後的本地日期必與 date 相同

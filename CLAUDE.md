@@ -49,6 +49,7 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
 - **`extensions.py`**：共用工具：`require_auth` JWT 驗證 decorator、Flask-Limiter 實例、輸入驗證函式（`validate_amount`、`validate_category` 等）
 - **`db.py`**：MongoDB 連線初始化，暴露各 collection 物件
 - **`account_trash.py`**：帳號垃圾桶——自助刪除後進垃圾桶（`users.deleted_at`／`purge_at`）、還原、Email 接管、永久清除（`purge_user`）；到期清除由後端啟動時開的背景執行緒自動跑（`start_auto_purge`，每 6 小時，`TESTING=true` 不啟動），不需外部排程；手動用 CLI `manage_trash.py`（`list`／`purge-expired [--yes]`）。垃圾桶帳號的 token 由 `extensions._token_still_valid` 立即作廢
+- **`backup.py`**：完整備份（格式 2.0）的組出與還原——白名單清理欄位、新舊 ID 對照改寫關聯、合併判重（`_id`／`source_id`）、整批還原前先驗證整份檔案
 - **`invites.py`**：邀請制註冊——`REGISTRATION_MODE` 判斷與一次性邀請碼（建立／原子消耗／還回）；管理用 CLI 是 `manage_invites.py`（`create`／`list`／`revoke`）
 - **`routes/`**：各功能 Blueprint
   - `auth.py` — 登入、註冊（含邀請制／關閉註冊與 `registration-config`）、驗證、忘記/重設密碼、密碼強度檢查
@@ -59,7 +60,7 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
   - `budget.py` — 預算設定
   - `recurring.py` — 定期收支
   - `debts.py` — 欠款追蹤（含多人分帳、還款、結清；建立與還款可帶 `wallet_id`／`location`／`category` 把金流記到指定錢包，現金不足回 409）
-  - `io.py` — 匯出（CSV/Excel/JSON）、匯入
+  - `io.py` — 匯出（CSV/Excel/JSON 完整備份 2.0）、匯入（合併／整批還原；邏輯在根目錄的 `backup.py`）
   - `wallets.py` — 資金錢包 CRUD、餘額（含帳戶×位置雙維度）、受限資金列表、餘額歷史、單一錢包資金流向樹
   - `photos.py` — 記帳記錄照片上傳（可帶每張的 `exif`）/刪除/存取、跨記錄照片瀏覽清單
 
