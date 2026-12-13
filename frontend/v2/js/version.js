@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.22.3';
-export const RELEASE_NOTE = '記帳會記下完整的時間與時區（只影響之後新增的記錄）';
+export const APP_VERSION = '1.22.4';
+export const RELEASE_NOTE = '記一筆畫面拿掉電子發票入口，版面更精簡';

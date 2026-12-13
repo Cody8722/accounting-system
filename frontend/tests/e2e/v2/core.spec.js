@@ -155,16 +155,11 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.desktop-main')).toContainText('3,000', { timeout: 10000 });
   });
 
-  test('發票手動輸入：金額帶入記帳表單', async ({ page }) => {
+  test('記一筆不顯示電子發票入口（已隱藏）', async ({ page }) => {
     await page.click('[data-el="add"]');
     await page.waitForSelector('.overlay.center [data-el="save"]', { timeout: 10000 });
-    await page.click('.overlay.center [data-el="invoice"]');   // 桌面右欄「查詢並帶入」
-    await page.waitForSelector('[data-el="manual"]', { timeout: 10000 });
-    await page.click('[data-el="manual"]');
-    await page.waitForSelector('[data-el="amt"]', { timeout: 10000 });
-    await page.fill('[data-el="amt"]', '579');
-    await page.click('[data-el="ok"]');
-    await expect(page.locator('.overlay.center [data-el="amountInput"]')).toHaveValue('579', { timeout: 10000 });
+    await expect(page.locator('.overlay.center [data-el="invoice"]')).toHaveCount(0);
+    await expect(page.locator('.overlay.center')).not.toContainText('電子發票');
   });
 
   test('統計 / 預算 / 設定 皆可渲染', async ({ page }) => {
