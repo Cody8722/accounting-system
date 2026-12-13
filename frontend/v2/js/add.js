@@ -20,6 +20,14 @@ const INVOICE_ENTRY_ENABLED = false;
 import { fetchWallets, walletMeta, walletChipsHtml, locationChipsHtml } from './wallet.js';
 import { isOnline, enqueueOutbox, genClientId } from './offline.js';
 import { compressImage, uploadPhotos, openPhotoLightbox } from './photos.js';
+import { readPhotoExif, takenAtDate, exifForUpload, geoFromExif } from './exif.js';
+import { captureGeo } from './geo.js';
+
+const GEO_QUICK_WAIT_MS = 300; // 定位在這之內回來就一起送；沒回來先存記錄、之後再補座標
+
+function localDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 let host = null;          // 掛載容器（覆蓋層）
 let mode = 'mobile';      // mobile | desktop
@@ -210,10 +218,57 @@ async function addPhotoFiles(fileList) {
   if (room <= 0) { showToast(`單筆記錄最多 ${MAX_PENDING_PHOTOS} 張照片`, 'warning'); return; }
   if (files.length > room) showToast(`最多再加 ${room} 張，已為您選前 ${room} 張`, 'warning');
   for (const file of files.slice(0, room)) {
+    // 壓縮會重新編碼、EXIF 全丟，所以先讀
+    const exif = await readPhotoExif(file);
     const compressed = await compressImage(file);
-    pendingPhotos.push({ file: compressed, url: URL.createObjectURL(compressed) });
+    pendingPhotos.push({ file: compressed, url: URL.createObjectURL(compressed), exif });
+    prefillDateFromPhoto(exif);
   }
   renderPhotoArea();
+}
+
+/** 照片有拍攝時間、日期還是預設的今天、且拍攝日不是今天 → 把日期改成拍攝日（使用者可再改）。 */
+function prefillDateFromPhoto(exif) {
+  const taken = takenAtDate(exif);
+  if (!taken || taken > new Date() || date !== todayStr()) return;
+  const takenDate = localDateStr(taken);
+  if (takenDate === date) return;
+  date = takenDate;
+  host?.querySelectorAll('[data-el="date"]').forEach((el) => { el.value = date; });
+  showToast(`已依照片拍攝時間把日期改成 ${date}，可再修改`, 'info');
+}
+
+/** 有照片拍攝時間、且與所選日期同一天時，用它當記帳時刻（比按儲存的時間準）。 */
+function photoTakenAt() {
+  for (const p of pendingPhotos) {
+    const taken = takenAtDate(p.exif);
+    if (taken && localDateStr(taken) === date) return taken;
+  }
+  return null;
+}
+
+/** 第一張有座標的照片 → geo（拍照當下的位置，比按儲存時準）。 */
+function photoGeo() {
+  for (const p of pendingPhotos) {
+    const geo = geoFromExif(p.exif);
+    if (geo) return geo;
+  }
+  return null;
+}
+
+/** 等定位最多 GEO_QUICK_WAIT_MS；沒回來回 undefined（之後由 patchGeoLater 補）。 */
+function quickGeo(promise) {
+  if (!promise) return Promise.resolve(null);
+  return Promise.race([promise, new Promise((r) => setTimeout(() => r(undefined), GEO_QUICK_WAIT_MS))]);
+}
+
+/** 記錄已存、定位晚到：補寫座標。失敗不打擾使用者（座標只是附加資訊）。 */
+function patchGeoLater(promise, recordId) {
+  if (!promise || !recordId) return;
+  promise.then((geo) => {
+    if (!geo) return;
+    apiJson(`/admin/api/accounting/records/${recordId}`, { method: 'PUT', body: JSON.stringify({ geo }) }).catch(() => {});
+  });
 }
 
 function removePhotoAt(i) {
@@ -381,7 +436,7 @@ async function uploadPendingPhotosIfAny(recordId) {
     return;
   }
   try {
-    await uploadPhotos(recordId, pendingPhotos.map((p) => p.file));
+    await uploadPhotos(recordId, pendingPhotos.map((p) => p.file), pendingPhotos.map((p) => exifForUpload(p.exif)));
   } catch (e) {
     showToast('記錄已新增，但照片上傳失敗：' + e.message, 'error');
   }
@@ -422,12 +477,19 @@ async function save() {
   if (!category) { showToast('請選擇分類', 'warning'); return; }
   if (type === 'income' && !location) { showToast('請選擇位置', 'warning'); return; }
 
-  const payload = { type, amount: amount || 0, category, date, description: note, expense_type: null, wallet_id: walletId, ...timeStamp(date) };
+  const payload = { type, amount: amount || 0, category, date, description: note, expense_type: null, wallet_id: walletId, ...timeStamp(date, photoTakenAt() || new Date()) };
   if (type === 'income') payload.location = location;
   if (hasSplit) {
     payload.restricted_amount = restrictedAmount;
     payload.restricted_description = restrictedNote;
   }
+
+  // 地點：照片有座標就用照片的；否則（設定有開時）按儲存當下定位一次，不擋儲存
+  const exifGeo = photoGeo();
+  const geoPromise = exifGeo ? null : captureGeo();
+  const quick = exifGeo || await quickGeo(geoPromise);
+  if (quick) payload.geo = quick;
+  const lateGeo = quick === undefined ? geoPromise : null;
 
   // 離線：只支援一般收入/支出；拆分（受限資金）、定期、照片（需連線上傳）都需連線
   if (!isOnline()) {
@@ -444,6 +506,7 @@ async function save() {
 
   try {
     const data = await apiJson('/admin/api/accounting/records', { method: 'POST', body: JSON.stringify(payload) });
+    patchGeoLater(lateGeo, data.id);
     await finishSave(amount || 0, hasSplit, data.id);
   } catch (e) {
     // 支出現金不足：後端回 409 附帶提領試算，跳確認框，確認後帶 confirm_withdrawal 重送
@@ -455,6 +518,7 @@ async function save() {
           method: 'POST',
           body: JSON.stringify({ ...payload, confirm_withdrawal: true }),
         });
+        patchGeoLater(lateGeo, data2.id);
         await finishSave(amount, hasSplit, data2.id);
       } catch (e2) {
         showToast(e2.message, 'error');

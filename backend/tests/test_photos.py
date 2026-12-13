@@ -9,6 +9,7 @@ PHOTO_STORAGE_PATH 指到測試專用的臨時目錄（tempfile.mkdtemp()），
 每個測試 session 結束後由作業系統自然回收，不寫進真正的 NAS 路徑。
 """
 
+import json
 import os
 import sys
 import tempfile
@@ -498,3 +499,75 @@ class TestDeleteRecordCleansUpPhotos:
             is None
         )
         assert not photo_path.is_file()
+
+
+@pytest.mark.integration
+class TestPhotoExif:
+    """路線圖 2f：前端在壓縮前讀出的 EXIF 隨照片一起存；壞值略過、不讓上傳失敗。"""
+
+    def _upload_with_exif(self, client, headers, record_id, exifs):
+        data = {
+            "photos": [
+                (BytesIO(JPEG_BYTES), f"p{i}.jpg", "image/jpeg")
+                for i in range(len(exifs))
+            ],
+            "exif": exifs,
+        }
+        return client.post(
+            f"/admin/api/accounting/records/{record_id}/photos",
+            data=data,
+            headers=headers,
+            content_type="multipart/form-data",
+        )
+
+    def _stored_photos(self, record_id):
+        return db.accounting_records_collection.find_one({"_id": ObjectId(record_id)})[
+            "photos"
+        ]
+
+    def test_exif_whitelisted_and_stored_per_photo(
+        self, client, auth_headers, record_id
+    ):
+        good = '{"taken_at": "2026-12-12T18:30:05", "offset": "+08:00", "make": "Apple", "model": "iPhone 15", "lat": 25, "lon": 121}'
+        r = self._upload_with_exif(client, auth_headers, record_id, [good, "{}"])
+        assert r.status_code == 201, r.get_json()
+        photos = self._stored_photos(record_id)
+        assert photos[0]["exif"] == {
+            "taken_at": "2026-12-12T18:30:05",
+            "offset": "+08:00",
+            "make": "Apple",
+            "model": "iPhone 15",
+        }
+        assert "exif" not in photos[1]
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "not json",
+            "[1, 2]",
+            '{"taken_at": "2026:12:12 18:30:05"}',
+            '{"taken_at": 12345, "make": 5}',
+            "x" * 3000,
+        ],
+    )
+    def test_bad_exif_is_ignored_upload_succeeds(
+        self, client, auth_headers, record_id, raw
+    ):
+        r = self._upload_with_exif(client, auth_headers, record_id, [raw])
+        assert r.status_code == 201, r.get_json()
+        assert "exif" not in self._stored_photos(record_id)[0]
+
+    def test_offset_without_taken_at_dropped_and_text_trimmed(
+        self, client, auth_headers, record_id
+    ):
+        raw = json.dumps({"offset": "+08:00", "model": "  " + "M" * 100 + "\u0000 "})
+        r = self._upload_with_exif(client, auth_headers, record_id, [raw])
+        assert r.status_code == 201
+        assert self._stored_photos(record_id)[0]["exif"] == {"model": "M" * 64}
+
+    def test_upload_without_exif_field_unchanged(self, client, auth_headers, record_id):
+        r = _upload(
+            client, auth_headers, record_id, [(JPEG_BYTES, "a.jpg", "image/jpeg")]
+        )
+        assert r.status_code == 201
+        assert "exif" not in self._stored_photos(record_id)[0]
