@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.23.0';
-export const RELEASE_NOTE = '新增欠款：記下我欠別人／別人欠我，待還金額會從可用金額扣掉，還款可選錢包與銀行／現金';
+export const APP_VERSION = '1.24.0';
+export const RELEASE_NOTE = '照片會記下拍攝時間與相機；可在「我的」打開「記帳時記錄位置」，記帳時一併存座標';

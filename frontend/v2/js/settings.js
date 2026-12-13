@@ -14,6 +14,7 @@ import { isOnline } from './offline.js';
 import { fetchPhotoGallery, fetchPhotoUrl, openPhotoLightbox } from './photos.js';
 import { openEditById } from './ledger.js';
 import { openDebts, fetchDebtTotals, debtCountText } from './debts.js';
+import { geoEnabled, setGeoEnabled, requestPosition } from './geo.js';
 
 function sheet(title, bodyHtml) {
   const ov = document.createElement('div');
@@ -346,6 +347,33 @@ function wireSyncStatus(scope) {
   };
 }
 
+let geoBusy = false;
+
+/** 「記帳時記錄位置」開關：打開時才向系統要定位權限；被拒絕就維持關閉。 */
+async function toggleGeo(root) {
+  if (geoBusy) return;
+  const statusEl = root.querySelector('[data-el="geo-status"]');
+  const setStatus = () => { if (statusEl) statusEl.textContent = geoEnabled() ? '開' : '關'; };
+  if (geoEnabled()) {
+    setGeoEnabled(false);
+    setStatus();
+    showToast('已關閉；之後記帳不再記錄位置，已記的座標不會刪除', 'info');
+    return;
+  }
+  geoBusy = true;
+  if (statusEl) statusEl.textContent = '取得權限中…';
+  const { error } = await requestPosition({ timeout: 15000, maximumAge: 0 });
+  geoBusy = false;
+  if (error === 'denied' || error === 'unsupported') {
+    setStatus();
+    showToast(error === 'denied' ? '沒有定位權限，請到瀏覽器或系統設定允許後再開' : '這個瀏覽器不支援定位', 'warning');
+    return;
+  }
+  setGeoEnabled(true);
+  setStatus();
+  showToast(error ? '已開啟，但目前取不到位置；記帳時會再試' : '已開啟：記帳時會記錄座標（只存在你的帳號）', 'success');
+}
+
 function menuGroup(rows) {
   return `<div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-lg)">${rows.map((r) => `
     <div class="list-row" data-act="${r.act}" style="cursor:pointer">
@@ -381,6 +409,7 @@ async function render(container, mode) {
       { act: 'sync', icon: 'ti-refresh', label: '資料同步', extra: isOnline() ? '已同步' : '離線', extraEl: 'sync-status' },
       { act: 'export', icon: 'ti-file-export', label: '匯出報表' },
       { act: 'reminder', icon: 'ti-bell', label: '記帳提醒' },
+      { act: 'geo', icon: 'ti-map-pin', label: '記帳時記錄位置', extra: geoEnabled() ? '開' : '關', extraEl: 'geo-status' },
     ])}
     <div class="card" style="padding:var(--space-emphasis);margin-bottom:var(--space-lg)">
       <div style="display:flex;align-items:center;gap:13px;margin-bottom:var(--space-base)"><i class="ti ti-palette" style="font-size:var(--text-xl);color:var(--muted)"></i><span style="flex:1;color:var(--text);font-size:15px">外觀主題</span></div>
@@ -400,6 +429,7 @@ async function render(container, mode) {
       else if (act === 'photos') openPhotoGallery();
       else if (act === 'export') openExport();
       else if (act === 'reminder') openReminder();
+      else if (act === 'geo') toggleGeo(inner);
       else if (act === 'sync') showToast(isOnline() ? '資料即時同步至雲端，免手動備份' : '目前離線，顯示本地快取；恢復連線後會即時同步', 'info');
       return;
     }

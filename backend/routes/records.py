@@ -124,6 +124,54 @@ def _time_fields(data, date_str, now=None):
     return {"occurred_at": occurred_at, "tz_offset_min": raw_offset}
 
 
+GEO_SOURCES = ("gps", "exif")
+MAX_GEO_ACCURACY_M = 100_000  # 精度超過 100 公里的定位沒有參考價值，視為沒帶
+
+
+def _finite_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _geo_field(data):
+    """依請求內容產生 `geo` 欄位（dict，可能為空）。欄位名不用 `location`，那是銀行／現金。
+
+    - 沒帶 `geo` → {}，不動這個欄位。
+    - 帶 null → {"geo": None}（編輯時可用來清除）。
+    - 合法 `{lat, lon, accuracy?, source}` → 正規化後存；`source` 是 `gps` 或 `exif`。
+    - 不合法 → {}：座標是附加資訊，壞值直接略過，不擋記帳。
+    """
+    if "geo" not in data:
+        return {}
+    raw = data["geo"]
+    if raw is None:
+        return {"geo": None}
+    if not isinstance(raw, dict):
+        return {}
+    lat, lon = raw.get("lat"), raw.get("lon")
+    accuracy = raw.get("accuracy")
+    source = raw.get("source")
+    if not (_finite_number(lat) and _finite_number(lon)):
+        return {}
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or source not in GEO_SOURCES:
+        return {}
+    if accuracy is not None and not (
+        _finite_number(accuracy) and 0 <= accuracy <= MAX_GEO_ACCURACY_M
+    ):
+        accuracy = None
+    return {
+        "geo": {
+            "lat": round(float(lat), 6),
+            "lon": round(float(lon), 6),
+            "accuracy": None if accuracy is None else round(float(accuracy), 1),
+            "source": source,
+        }
+    }
+
+
 def _get_location_balance(user_oid, wallet_id, location):
     """計算指定 (帳戶, 位置) 目前餘額：收入 − 支出 + 轉入 − 轉出。
     wallet_id 可為 None（未分類帳戶），與其他帳戶一樣視為獨立的一個桶。
@@ -381,6 +429,7 @@ def add_accounting_record():
         if not valid:
             return jsonify({"error": result}), 400
         time_fields = _time_fields(data, data["date"])
+        geo_fields = _geo_field(data)
 
         valid, category = validate_category(data["category"])
         if not valid:
@@ -497,6 +546,7 @@ def add_accounting_record():
                 "updated_at": datetime.now(),
                 "user_id": user_oid,
                 **time_fields,
+                **geo_fields,
             }
             # 只在有 client_id 時才寫入該欄位；不帶的記錄不含此欄，才不會被 partial unique index 約束。
             if client_id is not None:
@@ -541,6 +591,7 @@ def add_accounting_record():
                 "updated_at": datetime.now(),
                 "user_id": user_oid,
                 **time_fields,
+                **geo_fields,
             }
             restricted_result = db.accounting_records_collection.insert_one(
                 restricted_record
@@ -648,6 +699,7 @@ def update_accounting_record(record_id):
             update_data.update(time_fields)
         elif "date" in data and data["date"] != existing_record.get("date"):
             unset_data = {"occurred_at": "", "tz_offset_min": ""}
+        update_data.update(_geo_field(data))
 
         if "description" in data:
             valid, description = validate_description(data["description"])

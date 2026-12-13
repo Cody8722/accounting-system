@@ -1,7 +1,8 @@
 """
 routes/photos.py — 記帳記錄照片 API
 
-POST   /admin/api/accounting/records/<id>/photos            上傳照片（multipart，欄位名 photos，可多檔）
+POST   /admin/api/accounting/records/<id>/photos            上傳照片（multipart，欄位名 photos，可多檔；
+                                                          可選 exif 欄位，每張一個 JSON 字串、順序同 photos）
 DELETE /admin/api/accounting/records/<id>/photos/<photo_id>  刪除單張照片
 GET    /admin/api/accounting/records/<id>/photos/<photo_id>  取得照片本體（需認證）
 GET    /admin/api/accounting/photos                          跨記錄的照片瀏覽清單（分頁，新到舊）
@@ -12,9 +13,11 @@ metadata 內嵌在 records.photos 陣列，不開獨立集合；跨記錄瀏覽�
 不做伺服器端縮圖／壓縮——前端上傳前就先壓縮過，這裡只信任「大小上限」這道安全網。
 """
 
+import json
 import logging
 import math
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -56,6 +59,42 @@ def _validate_photo_signature(content_type, data):
     return matches(data)
 
 
+MAX_EXIF_JSON_LEN = 2000
+MAX_EXIF_TEXT_LEN = 64
+_EXIF_TAKEN_AT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+_EXIF_OFFSET_RE = re.compile(r"^[+-]\d{2}:\d{2}$")
+
+
+def _clean_exif(raw):
+    """前端在壓縮前讀出的 EXIF（JSON 字串）→ 只留白名單欄位的 dict；讀不到或格式不對回 None。
+
+    圖檔本身仍是壓縮後、不含 EXIF 的版本；座標不存在這裡（前端寫進記錄的 `geo`）。
+    壞值一律略過，不讓照片上傳失敗。
+    """
+    if not isinstance(raw, str) or not raw or len(raw) > MAX_EXIF_JSON_LEN:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    clean = {}
+    taken_at = data.get("taken_at")
+    if isinstance(taken_at, str) and _EXIF_TAKEN_AT_RE.match(taken_at):
+        clean["taken_at"] = taken_at
+        offset = data.get("offset")
+        if isinstance(offset, str) and _EXIF_OFFSET_RE.match(offset):
+            clean["offset"] = offset
+    for key in ("make", "model"):
+        value = data.get(key)
+        if isinstance(value, str):
+            text = "".join(ch for ch in value if ch.isprintable()).strip()
+            if text:
+                clean[key] = text[:MAX_EXIF_TEXT_LEN]
+    return clean or None
+
+
 def _photo_dir(user_id, record_id):
     return Path(PHOTO_STORAGE_PATH) / str(user_id) / str(record_id)
 
@@ -83,6 +122,7 @@ def upload_photos(record_id):
             return jsonify({"error": "找不到該記錄或無權限操作"}), 404
 
         files = request.files.getlist("photos")
+        exif_list = request.form.getlist("exif")
         if not files:
             return jsonify({"error": "沒有收到照片檔案"}), 400
 
@@ -111,26 +151,31 @@ def upload_photos(record_id):
             if not _validate_photo_signature(content_type, data):
                 return jsonify({"error": "不支援的圖片格式"}), 400
             validated.append((data, content_type, f.filename or ""))
+        exifs = [
+            _clean_exif(exif_list[i]) if i < len(exif_list) else None
+            for i in range(len(validated))
+        ]
 
         photo_dir = _photo_dir(user_oid, record["_id"])
         photo_dir.mkdir(parents=True, exist_ok=True)
 
         saved_photos = []
-        for data, content_type, original_filename in validated:
+        for (data, content_type, original_filename), exif in zip(validated, exifs):
             photo_id = ObjectId()
             ext = _ALLOWED_TYPES[content_type][0]
             filename = f"{photo_id}{ext}"
             (photo_dir / filename).write_bytes(data)
-            saved_photos.append(
-                {
-                    "id": str(photo_id),
-                    "filename": filename,
-                    "original_filename": original_filename[:200],
-                    "content_type": content_type,
-                    "size_bytes": len(data),
-                    "uploaded_at": datetime.now().isoformat(),
-                }
-            )
+            photo = {
+                "id": str(photo_id),
+                "filename": filename,
+                "original_filename": original_filename[:200],
+                "content_type": content_type,
+                "size_bytes": len(data),
+                "uploaded_at": datetime.now().isoformat(),
+            }
+            if exif:
+                photo["exif"] = exif
+            saved_photos.append(photo)
 
         db.accounting_records_collection.update_one(
             {"_id": record["_id"]},
