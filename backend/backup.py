@@ -9,8 +9,9 @@ backup.py — 完整備份（格式 2.0）的匯出與還原。
   換新 ID，並把原 ID 記在 `source_id`，下次合併同一份備份時才認得出是重複。
 - 文件之間的關聯（`wallet_id`、`linked_income_id`、`source_transfer_id`、
   `source_restricted_id`、`debt_id`）一律依新舊 ID 對照表改寫；對不到的設為 None。
-- 照片檔案不在 JSON 備份裡。同一帳號還原且記錄沿用原 `_id` 時，硬碟上還在的照片
-  照樣掛回；其他情況先不帶照片標記（照片 zip 之後另做）。
+- 照片：zip 備份（`backup_zip.py`）裡有檔案的，寫到新記錄的資料夾（`photo_id`、
+  檔名沿用）；沒有的話，同一帳號還原且記錄沿用原 `_id` 時，硬碟上還在的照片照樣掛回；
+  都不是就拿掉那張照片的標記，不留指向不存在檔案的照片。
 
 不做部分寫入保護（MongoDB 單機沒有交易）：整份檔案先全部驗證完，結構有錯直接回錯，
 不會先刪資料；個別文件不合法只會被略過並計入 invalid。
@@ -456,15 +457,46 @@ def _delete_all(user_oid: ObjectId, keep_photo_ids: set) -> None:
         coll.delete_many(_user_filter(user_oid))
 
 
-def _photos_on_disk(user_oid: ObjectId, record_id: ObjectId, photos: List[dict]):
-    folder = _photo_dir(user_oid, record_id)
-    return [p for p in photos if (folder / p["filename"]).is_file()]
+# 取照片檔內容：(備份裡記錄的原始 _id, 照片標記) → bytes；沒有就回 None
+PhotoSource = Callable[[ObjectId, dict], Optional[bytes]]
+
+
+def _restore_photos(
+    user_oid: ObjectId,
+    new_id: ObjectId,
+    orig: Optional[ObjectId],
+    photos: List[dict],
+    kept_id: bool,
+    photo_source: Optional[PhotoSource],
+    stat: Dict[str, int],
+) -> List[dict]:
+    """決定這筆記錄還原後留哪些照片標記；zip 裡有檔案的寫到新記錄的資料夾。"""
+    folder = _photo_dir(user_oid, new_id)
+    kept = []
+    for photo in photos:
+        data = photo_source(orig, photo) if photo_source and orig else None
+        if data is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / photo["filename"]).write_bytes(data)
+            kept.append(photo)
+            stat["imported"] += 1
+        elif kept_id and (folder / photo["filename"]).is_file():
+            kept.append(photo)
+            stat["kept"] += 1
+        else:
+            stat["missing"] += 1
+    return kept
 
 
 def restore_backup(
-    data: dict, user_oid: ObjectId, mode: str, max_records: int
+    data: dict,
+    user_oid: ObjectId,
+    mode: str,
+    max_records: int,
+    photo_source: Optional[PhotoSource] = None,
 ) -> Dict[str, Dict[str, int]]:
-    """還原備份，回傳各集合的 {imported, duplicates, invalid}。"""
+    """還原備份，回傳各集合的 {imported, duplicates, invalid}，另加照片的
+    {imported（從 zip 寫入）, kept（硬碟上原本就在）, missing（找不到檔案，標記拿掉）}。"""
     if mode not in MODES:
         raise BackupError("匯入模式必須是 merge 或 replace")
     parsed = _parse(data, max_records)
@@ -530,6 +562,8 @@ def restore_backup(
             )
         return ref if known_refs[ref] else None
 
+    photo_stat = {"imported": 0, "kept": 0, "missing": 0}
+    stats["photos"] = photo_stat
     has_default = bool(
         db.wallets_collection.find_one(
             {**_user_filter(user_oid), "is_default": True}, {"_id": 1}
@@ -550,9 +584,14 @@ def restore_backup(
                 out["is_default"] = not has_default
                 has_default = True
             if name == "records" and "photos" in out:
-                kept_id = same_account and orig == new_id
-                out["photos"] = (
-                    _photos_on_disk(user_oid, new_id, out["photos"]) if kept_id else []
+                out["photos"] = _restore_photos(
+                    user_oid,
+                    new_id,
+                    orig,
+                    out["photos"],
+                    same_account and orig == new_id,
+                    photo_source,
+                    photo_stat,
                 )
             docs.append(out)
         for chunk in _chunks(docs):

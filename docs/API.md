@@ -1551,13 +1551,14 @@ GET /admin/api/accounting/comparison?period=week
 - `start_date`: 開始日期 (YYYY-MM-DD)（`format=json` 時會被忽略，JSON 備份一律匯出全部記錄）
 - `end_date`: 結束日期 (YYYY-MM-DD)（同上）
 - `type`: 記錄類型 (`income` 或 `expense`)（`format=json` 時同樣被忽略）
-- `format`: 匯出格式，`csv`（預設）、`xlsx`、`json` 三選一；其他值一律視為 `csv`
+- `format`: 匯出格式，`csv`（預設）、`xlsx`、`json`、`zip`；其他值一律視為 `csv`。`zip` 與 `json` 一樣忽略日期／類型篩選
 
 **範例請求**:
 ```
 GET /admin/api/accounting/export?start_date=2024-02-01&end_date=2024-02-28&type=expense&format=csv
 GET /admin/api/accounting/export?format=xlsx
 GET /admin/api/accounting/export?format=json
+GET /admin/api/accounting/export?format=zip
 ```
 
 **回應 (200) — CSV**:
@@ -1613,6 +1614,7 @@ GET /admin/api/accounting/export?format=json
 **功能特點**:
 - CSV/Excel：UTF-8 BOM 支援 Excel 正確顯示中文；`type` 欄位轉為中文顯示（含 `transfer`「轉帳」、`restricted`「受限資金」）
 - JSON 備份：一律匯出全部資料（不套用日期／類型篩選）；記錄、錢包、預算、定期、欠款都是資料庫原本的完整文件（去掉 `user_id`），時間欄位原樣保留；另帶自訂分類 `category_config`。照片檔案不在 JSON 裡（`photos` 只有標記）
+- zip 備份（`format=zip`）：`backup.json`（內容同 JSON 備份）＋ `photos/<record_id>/<photo_id>.<ext>`（`record_id` 是備份裡記錄的原始 `_id`）。串流送出，不先在伺服器組好整份檔案；照片用 stored（不再壓縮）。硬碟上找不到的照片不放進 zip
 - 自動生成檔名包含日期範圍（CSV/Excel）或匯出日期（JSON）
 - 速率限制：10 次/小時
 
@@ -1624,7 +1626,7 @@ GET /admin/api/accounting/export?format=json
 
 **認證**: 需要 JWT Token
 
-**描述**: 匯入「匯出記帳記錄」產生的 JSON 備份。依檔案的 `version` 分兩種：
+**描述**: 匯入「匯出記帳記錄」產生的 JSON 或 zip 備份。JSON 直接放在請求體，依檔案的 `version` 分兩種（見下）；zip 用 multipart 上傳（見「zip 備份（含照片）」）。
 
 #### 格式 2.0（完整備份）
 
@@ -1634,7 +1636,7 @@ GET /admin/api/accounting/export?format=json
 - **replace**：先刪掉這個帳號全部的錢包、記錄、預算、定期、欠款（不在備份裡的記錄，照片檔一併刪除），再寫入備份；自訂分類換成備份的（備份沒有就恢復成預設）。
 - 每份文件盡量沿用原本的 `_id`；`_id` 已被別的文件佔用（例如還原到另一個帳號）才換新 ID，並把原 ID 存在 `source_id`。文件之間的關聯（`wallet_id`、`linked_income_id`、`source_transfer_id`、`source_restricted_id`、`debt_id`）依新舊 ID 改寫，對不到的設為 `null`。
 - 欄位一律白名單清理：備份裡的 `user_id`、不認得的欄位、`client_id` 都不會寫入。轉帳缺 `from_location`／`to_location`、收支缺分類（解鎖受限資金產生的除外）等不合法文件計入 `invalid`。
-- 照片：同一帳號還原、記錄沿用原 `_id`，且照片檔還在硬碟上，才保留照片標記；其他情況 `photos` 還原成空陣列。
+- 照片：zip 裡有該張照片的檔案就寫到新記錄的資料夾（`photo_id`、檔名沿用）；不然，同一帳號還原、記錄沿用原 `_id`，且照片檔還在硬碟上，才保留照片標記；都不是就拿掉那張照片的標記。
 - 整份檔案先驗證完才動資料：結構錯誤（例如 `wallets` 不是陣列、分類設定不合法、超過筆數上限）回 400，`replace` 也不會先刪資料。上限：記錄 20,000 筆，其他每種 5,000 筆。
 
 **回應 (200)**：最上層的 `imported`／`duplicates`／`invalid`／`total` 是記錄的統計（與 1.0 相同），`details` 列出每種資料：
@@ -1648,10 +1650,21 @@ GET /admin/api/accounting/export?format=json
     "debts":     { "imported": 1, "duplicates": 0, "invalid": 0 },
     "records":   { "imported": 120, "duplicates": 3, "invalid": 0 },
     "recurring": { "imported": 1, "duplicates": 0, "invalid": 0 },
-    "budget":    { "imported": 2, "duplicates": 0, "invalid": 0 }
+    "budget":    { "imported": 2, "duplicates": 0, "invalid": 0 },
+    "photos":    { "imported": 0, "kept": 0, "missing": 0 }
   }
 }
 ```
+`details.photos`：`imported` 從 zip 寫入的照片數、`kept` 硬碟上原本就在而保留的、`missing` 找不到檔案而拿掉標記的。
+
+#### zip 備份（含照片）
+
+**請求**：`multipart/form-data`，欄位 `file` 放 zip 檔；`mode` 查詢參數同 2.0。上傳上限 512MB（只有這條路；JSON 與其他 API 仍是 16MB），超過回 413「備份檔超過 512MB，無法匯入」。前面的 nginx 也要放寬（repo 的 `nginx*.conf` 已對這個端點設 `client_max_body_size 512m`）。
+
+- zip 裡要有 `backup.json`，而且必須是 2.0 格式；不是 zip、少 `backup.json`、JSON 壞掉或是 1.0 格式都回 400，資料不動。
+- 照片只認 `photos/<24 位十六進位>/<24 位十六進位>.jpg|png|webp` 的條目，其他條目（包括 `../` 開頭之類的路徑）一律忽略；檔名不拿來組硬碟路徑。
+- 每張照片要通過大小（10MB）與檔案簽章檢查（JPEG／PNG／WebP 開頭 bytes），不通過就當作沒有這張，計入 `details.photos.missing`。
+- 回應格式同 2.0。
 
 #### 舊格式 1.0（只有記錄六個欄位）
 

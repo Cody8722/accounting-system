@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.25.0';
-export const RELEASE_NOTE = '「我的」新增「匯入備份」：JSON 備份改為完整備份（含錢包、欠款、定期、預算），可合併或整批還原';
+export const APP_VERSION = '1.26.0';
+export const RELEASE_NOTE = '備份可以連照片一起：「匯出報表 → 備份＋照片」下載 .zip，「匯入備份」可直接還原 .zip';
