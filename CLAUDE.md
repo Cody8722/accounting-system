@@ -90,6 +90,7 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
 - **離線 / 同步 / 版本**：`offline.js`（IndexedDB 讀取快取 + 線上/離線偵測 + 離線寫入 outbox）、`sync.js`（回連後 outbox FIFO 同步，含照片 FormData 同步）、`version.js`（`APP_VERSION`/更新說明，供「已更新」Toast 與 data-version 閘門比對）
 - **自訂分類**：`categories.js`（載入／本機快取／套用／儲存；啟動時先同步套用快取、再向後端確認）、`category-editor.js`（「我的 → 分類設定」編輯畫面，用到才動態載入）。`config.js` 的 `CATEGORY_TREE`／`QUICK_LEAVES` 是被各模組直接 import 的物件，`applyCategoryConfig()` 只「原地」換內容、不換物件
 - **欠款**：`debts.js`（我欠別人／別人欠我：清單、新增、還款收款記到指定錢包與位置；待還金額在手機帳本餘額條另列「可用」扣除；入口「我的 → 欠款」與餘額條「待還／待收」）
+- **套殼 APK**：`native.js`（偵測是否在 Capacitor 殼裡；匯出檔在 APK 內改存到 app 快取再開原生分享，瀏覽器照舊下載）。殼本身在根目錄 `mobile/`（載入 NAS 網頁的 Capacitor Android 專案，見 `docs/ANDROID_APK.md`）
 - **其他**：`settings.js`（帳戶管理、分類設定入口、定期項目、欠款入口、資料同步、匯出、匯入備份（合併／整批還原）、照片瀏覽入口、記帳時記錄位置開關）
 
 事件一律用 `addEventListener` 綁定，不寫 `onclick=` 等行內屬性、也不寫行內 `<script>`（前端 CSP 的 `script-src` 不收 `'unsafe-inline'`，寫了會被瀏覽器擋；`backend/tests/test_frontend_csp.py` 會檢查）。`index.html` 在 `<head>` 先載入的 `js/head.js` 負責預先套主題與記錄啟動動畫時間。模組間狀態/事件經 `store.js` 解耦。
@@ -103,7 +104,7 @@ PWA 相關：`frontend/v2/service-worker.js`（快取策略、版本號控制）
 ### 測試架構
 
 - **後端單元測試**：`backend/tests/`（pytest），使用 `conftest.py` 共享 fixtures，測試時設定 `TESTING=true` 環境變數
-- **前端單元測試**：`frontend/tests/unit/`（Node 內建 `node --test`，非 Jest），測試檔案：`config.test.js`、`exif.test.js`、`invoice.test.js`、`jwt.test.js`、`sync.test.js`、`timestamp.test.js`、`utils.test.js`（測試用 JPEG 由 `frontend/tests/fixtures/exifJpeg.js` 組）
+- **前端單元測試**：`frontend/tests/unit/`（Node 內建 `node --test`，非 Jest），測試檔案：`config.test.js`、`exif.test.js`、`invoice.test.js`、`jwt.test.js`、`native.test.js`、`sync.test.js`、`timestamp.test.js`、`utils.test.js`（測試用 JPEG 由 `frontend/tests/fixtures/exifJpeg.js` 組）
 - **E2E 測試**：`frontend/tests/e2e/v2/`（Playwright），測試檔案：`account-deletion.spec.js`、`auth.spec.js`、`backup.spec.js`、`categories.spec.js`、`core.spec.js`、`dataVersion.spec.js`、`debts.spec.js`、`geo.spec.js`、`offline.spec.js`；同一 spec 內串行執行（避免 MongoDB 帳號資料競爭）
 
 ---
@@ -274,6 +275,7 @@ const CACHE_NAME = 'accounting-system-vX.Y.Z';
 | [`docs/FRONTEND_TESTING.md`](docs/FRONTEND_TESTING.md) | 前端測試實施指南 |
 | [`docs/TESTING_BEST_PRACTICES.md`](docs/TESTING_BEST_PRACTICES.md) | 測試最佳實踐指南 |
 | [`docs/DEPLOY_TWO_ENV.md`](docs/DEPLOY_TWO_ENV.md) | NAS 同域雙環境部署操作手冊（正式 `/` + 測試 `/test/`） |
+| [`docs/ANDROID_APK.md`](docs/ANDROID_APK.md) | Android 套殼 APK（`mobile/`，Capacitor）：建置、簽章金鑰、Obtainium 安裝 |
 | [`frontend/UPDATE_CHECKLIST.md`](frontend/UPDATE_CHECKLIST.md) | 前端更新版本號檢查清單（Service Worker） |
 | [`frontend/PWA-README.md`](frontend/PWA-README.md) | PWA 安裝與離線功能說明 |
 | [`backend/PASSWORD_POLICY.md`](backend/PASSWORD_POLICY.md) | 密碼強度規則與環境變數設定 |

@@ -1,0 +1,115 @@
+# Android 殼（mobile/）建 APK。
+# - 發版（GitHub Release 發布）：建「正式版」APK（載入正式站），用 Secrets 的金鑰簽章後附到該 Release，
+#   手機用 Obtainium 追蹤 Release 更新。沒設金鑰就只建 debug 版放在 artifact，不附 Release。
+# - 推送 develop／release、PR、手動觸發：建「測試版」APK（載入測試站、可和正式版並存），放在 artifact。
+# 網頁更新不需要換 APK；只有 mobile/ 變動才需要重新安裝。步驟與金鑰設定見 docs/ANDROID_APK.md。
+name: Android APK
+
+on:
+  push:
+    branches: [develop, release]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    branches: [develop, release]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '載入哪個站（test／prod）'
+        required: true
+        default: test
+        type: choice
+        options: [test, prod]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ github.event_name == 'release' && 'prod' || inputs.target || 'test' }}
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: 安裝 Capacitor 並同步 Android 專案
+        working-directory: mobile
+        run: |
+          npm ci
+          node scripts/configure.mjs "$TARGET"
+          npx cap sync android
+
+      - name: 版號
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            name="${GITHUB_REF_NAME#v}"
+          else
+            name="0.0.0-${TARGET}.${{ github.run_number }}"
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: 還原簽章金鑰
+        if: env.HAS_KEY == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: 建 APK
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          # 有金鑰建 release（簽章）；沒金鑰建 debug（runner 臨時 debug 金鑰，每次不同，更新要先解除安裝）
+          task=assembleDebug; type=debug
+          if [ "$HAS_KEY" = "true" ]; then task=assembleRelease; type=release; fi
+          ./gradlew --no-daemon "$task" \
+            -PappTarget="$TARGET" \
+            -PversionCode="${{ github.run_number }}" \
+            -PversionName="${{ steps.ver.outputs.name }}"
+          apk=$(ls app/build/outputs/apk/$type/*.apk | head -1)
+          out="$RUNNER_TEMP/accounting-${TARGET}-${{ steps.ver.outputs.name }}-${type}.apk"
+          cp "$apk" "$out"
+          echo "APK_PATH=$out" >> "$GITHUB_ENV"
+          echo "APK_TYPE=$type" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ env.TARGET }}-${{ steps.ver.outputs.name }}
+          path: ${{ env.APK_PATH }}
+          retention-days: 30
+
+      - name: 附到 GitHub Release
+        if: github.event_name == 'release' && env.APK_TYPE == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$APK_PATH" --clobber
+
+      - name: 提醒：沒設簽章金鑰
+        if: github.event_name == 'release' && env.APK_TYPE != 'release'
+        run: echo "::warning::沒有設定 ANDROID_KEYSTORE_BASE64 等 Secrets，只建了 debug APK（在 artifact），沒有附到 Release。設定方式見 docs/ANDROID_APK.md"

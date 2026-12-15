@@ -1,0 +1,13 @@
+{
+  "appId": "io.github.cody8722.accounting",
+  "appName": "記帳",
+  "webDir": "www",
+  "backgroundColor": "#f5f5f7",
+  "server": {
+    "url": "https://ubuntu-server.tail886591.ts.net/",
+    "errorPath": "error.html"
+  },
+  "android": {
+    "webContentsDebuggingEnabled": false
+  }
+}
