@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.27.0';
-export const RELEASE_NOTE = '準備 Android App：在 App 裡匯出報表會改用手機的分享選單儲存';
+export const APP_VERSION = '1.27.1';
+export const RELEASE_NOTE = '修正：有網路但連不到伺服器（例如 Tailscale 沒開）時，記一筆改存成待同步，連上後自動補送';
