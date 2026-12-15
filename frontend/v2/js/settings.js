@@ -15,6 +15,7 @@ import { fetchPhotoGallery, fetchPhotoUrl, openPhotoLightbox } from './photos.js
 import { openEditById } from './ledger.js';
 import { openDebts, fetchDebtTotals, debtCountText } from './debts.js';
 import { geoEnabled, setGeoEnabled, requestPosition } from './geo.js';
+import { saveResponse } from './native.js';
 
 function sheet(title, bodyHtml) {
   const ov = document.createElement('div');
@@ -226,13 +227,9 @@ function openExport() {
     try {
       const res = await apiCall(`/admin/api/accounting/export?${qs}`);
       if (!res.ok) throw new Error('匯出失敗');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = `記帳_${monthStr()}.${fmt === 'xlsx' ? 'xlsx' : fmt}`;
-      document.body.appendChild(a); a.click(); a.remove();
-      URL.revokeObjectURL(url);
-      showToast('已開始下載', 'success');
+      // 瀏覽器：直接下載；APK：WebView 不處理下載，改存到 app 內再開原生分享
+      const result = await saveResponse(res, `記帳_${monthStr()}.${fmt === 'xlsx' ? 'xlsx' : fmt}`);
+      if (result === 'downloaded') showToast('已開始下載', 'success');
     } catch (e) { showToast(e.message, 'error'); }
   };
 }

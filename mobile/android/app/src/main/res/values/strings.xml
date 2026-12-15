@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <!-- app_name、title_activity_main 由 app/build.gradle 依 appTarget 產生（resValue），這裡不要再寫 -->
+    <string name="package_name">io.github.cody8722.accounting</string>
+    <string name="custom_url_scheme">io.github.cody8722.accounting</string>
+</resources>

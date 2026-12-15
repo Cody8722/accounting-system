@@ -1,0 +1,18 @@
+{
+  "name": "accounting-android-shell",
+  "private": true,
+  "description": "記帳 App 的 Android 殼：Capacitor 載入 NAS 上的網頁（server.url），只有原生部分變動才需要換 APK",
+  "scripts": {
+    "configure": "node scripts/configure.mjs",
+    "sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/filesystem": "9.0.0",
+    "@capacitor/share": "9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0"
+  }
+}

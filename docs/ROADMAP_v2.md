@@ -143,11 +143,12 @@
 
 ### 階段 3：APK 套殼前置整理
 - [x] 把 `onclick=` 改成 JS 綁事件，CSP 的 `script-src` 拿掉 `'unsafe-inline'`（JS 早已全用 addEventListener，只剩 `index.html` 的行內 script 與 onload，搬到 `js/head.js`；`style-src` 因大量行內樣式仍保留）。
-- 匯出改走原生分享（WebView 預設不處理下載）。
-- 確認 Service Worker 在 WebView 內離線快取與離線同步正常（殼載入遠端網頁，第一次連過之後離線可用）。
+- [x] 匯出改走原生分享（WebView 預設不處理下載）：`frontend/v2/js/native.js`，併入階段 4 一起做。
+- [ ] 確認 Service Worker 在 WebView 內離線快取與離線同步正常（殼載入遠端網頁，第一次連過之後離線可用）——要裝上 APK 實機驗證。
 - Service Worker 更新機制要穩：記一筆時不強制重整、預先快取繞過瀏覽器 HTTP 快取（v1.19.x 已修，套殼前再驗一次）。
 
 ### 階段 4：APK 套殼
+**進度（2026-12-15）**：`mobile/` Capacitor 9 殼專案、CI 建 APK（`.github/workflows/android.yml`）、匯出原生分享已做；待使用者產生簽章金鑰放進 Secrets、實機驗證。操作見 `docs/ANDROID_APK.md`。
 - **採「殼載入遠端網頁」**（如 Capacitor 設定載入 `https://ubuntu-server.tail886591.ts.net/`）：前端更新部署到 NAS 就生效，APK 不用跟著換；網頁沿用同源相對路徑，不需要寫死後端網址。
 - 相機改用原生元件；網頁版相機不再投資。
 - 取代下方長期目標的「React Native / Flutter」方向，改為套殼現有網頁。
