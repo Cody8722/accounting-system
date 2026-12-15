@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { genUser, apiRegister, loginV2 } from './helpers.js';
+import { genUser, apiRegister, loginV2, BACKEND } from './helpers.js';
 
 /**
  * v2 離線（Phase 1）：離線登入 + 離線讀取快取。
@@ -155,5 +155,50 @@ test.describe('v2 離線（Phase 1：離線登入 + 讀取快取）', () => {
     await page.waitForSelector('.desktop-main [data-type="all"]', { timeout: 10000 });
     await expect(page.locator('.desktop-main')).not.toContainText('4321');
     await expect(page.locator('.desktop-main')).not.toContainText('待同步');
+  });
+
+  // 瀏覽器以為有網路（navigator.onLine=true）但連不到伺服器：Tailscale 沒開、伺服器關機，
+  // 以及 Android WebView（navigator.onLine 不會變）。最糟的情況是請求其實已到後端、只是回應遺失——
+  // 這裡就模擬這種：後端照收、瀏覽器收不到回應。期望：改存待同步，恢復後補送且後端只有一筆（client_id 去重）。
+  test('連不到伺服器（仍顯示有網路）：記一筆改存待同步，恢復後補送且不重複', async ({ page }) => {
+    const other = genUser();
+    await apiRegister(other);
+    await loginV2(page, other);
+    await page.click('[data-nav="ledger"]');
+    await page.waitForSelector('.desktop-main [data-type="all"]', { timeout: 10000 });
+
+    const isApi = (url) => url.pathname.startsWith('/admin/api/') || url.pathname.startsWith('/api/');
+    const cutOff = async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST' && new URL(req.url()).pathname === '/admin/api/accounting/records') {
+        await route.fetch(); // 後端照樣收到並建立記錄
+      }
+      await route.abort('connectionreset'); // 但瀏覽器收不到回應
+    };
+    await page.route(isApi, cutOff);
+
+    await page.click('[data-el="add"]');
+    await page.waitForSelector('.overlay.center [data-el="save"]', { timeout: 10000 });
+    await page.fill('.overlay.center [data-el="amountInput"]', '654');
+    await page.click('.overlay.center [data-leaf="早餐"]');
+    await page.click('.overlay.center [data-el="save"]');
+    await expect(page.locator('.desktop-main')).toContainText('654', { timeout: 10000 });
+    await expect(page.locator('.desktop-main')).toContainText('待同步', { timeout: 10000 });
+
+    // 伺服器恢復：不會有 online 事件，靠回到前景（visibilitychange）觸發補送
+    await page.unroute(isApi, cutOff);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(page.locator('.desktop-main')).not.toContainText('待同步', { timeout: 20000 });
+
+    const login = await fetch(`${BACKEND}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: other.email, password: other.password }),
+    });
+    const { token } = await login.json();
+    const list = await (await fetch(`${BACKEND}/admin/api/accounting/records?limit=50`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })).json();
+    expect(list.records.filter((r) => r.amount === 654)).toHaveLength(1);
   });
 });
