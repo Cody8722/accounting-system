@@ -17,6 +17,7 @@ import logging
 from datetime import datetime
 
 from bson import ObjectId, json_util
+from pymongo import ReturnDocument
 from flask import Blueprint, jsonify, request
 
 import db
@@ -40,6 +41,13 @@ bp = Blueprint("debts", __name__)
 # 欠款產生的記帳分類：建立時（選擇入帳）與還款時
 OPEN_CATEGORY = {"lent": "借出", "borrowed": "借入"}
 REPAY_CATEGORY = {"lent": "債務收回", "borrowed": "債務償還"}
+
+
+def _covers(paid, target):
+    """已付是否已達應付（四捨五入到分再比，避免浮點相加差一點點）。"""
+    return round(paid or 0, 2) >= round(target or 0, 2)
+
+
 CASH_SHORT_MSG = "現金不足，請改從銀行付款，或先到錢包管理把錢領出來"
 
 
@@ -292,10 +300,17 @@ def update_debt(debt_id):
                         "name": name,
                         "share": share,
                         "paid_amount": paid,
-                        "is_settled": bool(m.get("is_settled", False)),
+                        "is_settled": bool(m.get("is_settled", False))
+                        or (share > 0 and _covers(paid, share)),
                     }
                 )
             update_fields["members"] = members
+            # 成員改了，欠款層級的已付與結清要跟著重算
+            if members:
+                update_fields["paid_amount"] = round(
+                    sum(m["paid_amount"] for m in members), 2
+                )
+                update_fields["is_settled"] = all(m["is_settled"] for m in members)
 
         if not update_fields:
             return jsonify({"error": "沒有可更新的欄位"}), 400
@@ -388,20 +403,26 @@ def add_repayment(debt_id):
             "date": repay_date,
             "note": str(data.get("note", ""))[:100],
         }
-        new_paid = existing.get("paid_amount", 0) + repay_amount
-        is_settled = new_paid >= existing["amount"]
-
-        db.debts_collection.update_one(
-            {"_id": ObjectId(debt_id)},
+        # 原子累加：不依賴先前讀到的 paid_amount，同時送來的還款不會互相蓋掉
+        updated = db.debts_collection.find_one_and_update(
+            {"_id": ObjectId(debt_id), "user_id": user_oid},
             {
                 "$push": {"repayments": repayment},
-                "$set": {
-                    "paid_amount": new_paid,
-                    "is_settled": is_settled,
-                    "updated_at": datetime.now(),
-                },
+                "$inc": {"paid_amount": repay_amount},
+                "$set": {"updated_at": datetime.now()},
             },
+            return_document=ReturnDocument.AFTER,
         )
+        if not updated:
+            return jsonify({"error": "找不到該記錄或無權限操作"}), 404
+        is_settled = bool(updated.get("is_settled")) or _covers(
+            updated.get("paid_amount"), updated.get("amount")
+        )
+        if is_settled and not updated.get("is_settled"):
+            # 還款只會讓已付變多，所以只會從未結清變結清，不會有後寫蓋回未結清的問題
+            db.debts_collection.update_one(
+                {"_id": ObjectId(debt_id)}, {"$set": {"is_settled": True}}
+            )
 
         person = existing.get("person", "")
         try:
@@ -486,24 +507,42 @@ def repay_member(debt_id, member_idx):
             return jsonify({"error": sync_category}), 400
 
         member = members[member_idx]
-        new_paid = member.get("paid_amount", 0) + repay_amount
-        member["paid_amount"] = new_paid
-        member["is_settled"] = new_paid >= member.get("share", 0)
-
-        top_paid = sum(m.get("paid_amount", 0) for m in members)
-        all_settled = all(m.get("is_settled", False) for m in members)
-
-        db.debts_collection.update_one(
-            {"_id": ObjectId(debt_id)},
+        # 原子累加成員與欠款層級的已付，不依賴先前讀到的值
+        prefix = f"members.{member_idx}"
+        updated = db.debts_collection.find_one_and_update(
             {
-                "$set": {
-                    "members": members,
-                    "paid_amount": top_paid,
-                    "is_settled": all_settled,
-                    "updated_at": datetime.now(),
-                }
+                "_id": ObjectId(debt_id),
+                "user_id": user_oid,
+                prefix: {"$exists": True},
             },
+            {
+                "$inc": {
+                    f"{prefix}.paid_amount": repay_amount,
+                    "paid_amount": repay_amount,
+                },
+                "$set": {"updated_at": datetime.now()},
+            },
+            return_document=ReturnDocument.AFTER,
         )
+        if not updated:
+            return jsonify({"error": "找不到該記錄或無權限操作"}), 404
+        upd_member = updated["members"][member_idx]
+        if not upd_member.get("is_settled") and _covers(
+            upd_member.get("paid_amount"), upd_member.get("share")
+        ):
+            db.debts_collection.update_one(
+                {"_id": ObjectId(debt_id)}, {"$set": {f"{prefix}.is_settled": True}}
+            )
+        # 先寫自己的結清標記再重讀：兩位成員同時還清時，後讀的一方一定看得到兩個標記
+        latest = db.debts_collection.find_one({"_id": ObjectId(debt_id)}) or updated
+        latest_members = latest.get("members") or []
+        all_settled = bool(latest_members) and all(
+            m.get("is_settled", False) for m in latest_members
+        )
+        if all_settled and not latest.get("is_settled"):
+            db.debts_collection.update_one(
+                {"_id": ObjectId(debt_id)}, {"$set": {"is_settled": True}}
+            )
 
         member_name = member.get("name", "")
         try:

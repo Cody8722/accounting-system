@@ -192,3 +192,38 @@ def test_parallel_recurring_apply_creates_exactly_one_record(user):
         {"user_id": ObjectId(user["id"]), "description": "並發房租"}
     )
     assert count == 1
+
+
+def test_parallel_repayments_are_all_counted(user):
+    """同時送出的多筆還款都要算進 paid_amount，不能後寫蓋掉先寫（2d）。"""
+    with app.test_client() as c:
+        created = c.post(
+            "/admin/api/debts",
+            json={"debt_type": "lent", "person": "並發", "amount": 10000},
+            headers=user["headers"],
+        )
+        assert created.status_code == 201, created.get_json()
+        debt_id = created.get_json()["id"]
+
+    coll = db_module.debts_collection
+    real_find_one = coll.find_one
+
+    def slow_find_one(query=None, *args, **kwargs):
+        doc = real_find_one(query, *args, **kwargs)
+        if query and query.get("_id") == ObjectId(debt_id):
+            time.sleep(0.15)
+        return doc
+
+    def repay(c, i):
+        return c.post(
+            f"/admin/api/debts/{debt_id}/repay",
+            json={"amount": 100},
+            headers=user["headers"],
+        ).status_code
+
+    with mock.patch.object(coll, "find_one", side_effect=slow_find_one):
+        statuses = _run_parallel(repay)
+    assert statuses == [200] * THREADS, statuses
+    doc = real_find_one({"_id": ObjectId(debt_id)})
+    assert doc["paid_amount"] == 100 * THREADS
+    assert len(doc["repayments"]) == THREADS
