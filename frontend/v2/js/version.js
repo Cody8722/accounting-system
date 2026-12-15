@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.26.0';
-export const RELEASE_NOTE = '備份可以連照片一起：「匯出報表 → 備份＋照片」下載 .zip，「匯入備份」可直接還原 .zip';
+export const APP_VERSION = '1.26.1';
+export const RELEASE_NOTE = '安全性加強：頁面不再允許行內程式碼，被注入的惡意程式碼無法執行';

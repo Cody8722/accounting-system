@@ -142,7 +142,7 @@
 **待決定（2.5b 遷移代碼，依賴 2b）**：代碼是否單次有效；遷移過的來源帳號到期是否照樣清除（建議照樣）；是否提供「不刪帳號也能遷移」的入口（例如換 Email）。注意：在遷移代碼做出來之前，Email 被接管的垃圾桶帳號等同無法取回資料（只能等保留期滿清除）。
 
 ### 階段 3：APK 套殼前置整理
-- 把 `onclick=` 改成 JS 綁事件，之後 CSP 才能拿掉 `'unsafe-inline'`，XSS 防護才真正變嚴。
+- [x] 把 `onclick=` 改成 JS 綁事件，CSP 的 `script-src` 拿掉 `'unsafe-inline'`（JS 早已全用 addEventListener，只剩 `index.html` 的行內 script 與 onload，搬到 `js/head.js`；`style-src` 因大量行內樣式仍保留）。
 - 匯出改走原生分享（WebView 預設不處理下載）。
 - 確認 Service Worker 在 WebView 內離線快取與離線同步正常（殼載入遠端網頁，第一次連過之後離線可用）。
 - Service Worker 更新機制要穩：記一筆時不強制重整、預先快取繞過瀏覽器 HTTP 快取（v1.19.x 已修，套殼前再驗一次）。
