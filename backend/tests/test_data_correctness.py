@@ -7,7 +7,6 @@
 import copy
 import os
 import sys
-import threading
 from calendar import monthrange
 from datetime import datetime
 from unittest import mock
@@ -126,32 +125,10 @@ class TestUnlockIsAtomic:
         assert second.status_code == 400, second.get_json()
         assert len(_unlock_expenses(rid)) == 1
 
-    def test_parallel_unlocks_create_exactly_one_expense(
-        self, client, headers, wallet_id
-    ):
-        data = _split(client, headers, wallet_id)
-        rid = data["restricted_id"]
-        statuses = []
-        barrier = threading.Barrier(6)
-
-        def worker():
-            with app.test_client() as c:
-                barrier.wait()
-                r = c.post(
-                    f"{ACCOUNTING}/records/{rid}/unlock",
-                    json={"date": _today()},
-                    headers=headers,
-                )
-                statuses.append(r.status_code)
-
-        threads = [threading.Thread(target=worker) for _ in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-
-        assert statuses.count(201) == 1, statuses
-        assert len(_unlock_expenses(rid)) == 1
+    # 多執行緒並發解鎖改在真 MongoDB 驗證（test_real_mongo.py 的
+    # test_parallel_unlock_creates_exactly_one_expense）：mongomock 的 find_one_and_update
+    # 沒有鎖，多執行緒下本身就不原子，在這裡跑只會偶發失敗、驗不到程式的正確性。
+    # 「讀到過期快照也建不出第二筆」由上面這支確定性測試涵蓋。
 
 
 class TestDeleteUnlockedIncome:
