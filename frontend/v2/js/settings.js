@@ -198,16 +198,27 @@ function openRecurForm(onSaved) {
 function openExport() {
   const ov = sheet('匯出報表', `
     <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">格式</div>
-    <div class="segment" data-el="fmt" style="margin-bottom:var(--space-emphasis)"><button data-f="csv" class="active">CSV</button><button data-f="xlsx">Excel</button><button data-f="json">JSON 備份</button></div>
+    <div class="segment" data-el="fmt" style="margin-bottom:var(--space-emphasis)"><button data-f="csv" class="active">CSV</button><button data-f="xlsx">Excel</button><button data-f="json">備份</button><button data-f="zip">備份＋照片</button></div>
+    <div data-el="fmtHint" style="font-size:13px;color:var(--muted2);margin:calc(-1 * var(--space-xs)) 0 var(--space-emphasis);line-height:1.5"></div>
     <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">區間</div>
     <div class="segment" data-el="range" style="margin-bottom:18px"><button data-r="month" class="active">本月</button><button data-r="year">今年</button><button data-r="all">全部</button></div>
     <button class="btn-primary" data-el="go" style="width:100%"><i class="ti ti-download"></i> 下載</button>`);
   let fmt = 'csv', range = 'month';
-  ov.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { fmt = b.dataset.f; ov.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('active', x === b)); });
+  const FMT_HINTS = {
+    json: '完整備份（.json），不含照片；可在「匯入備份」還原。區間不適用，一律全部。',
+    zip: '完整備份加上所有照片（.zip），檔案可能很大。區間不適用，一律全部。',
+  };
+  const renderFmt = () => {
+    ov.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('active', x.dataset.f === fmt));
+    ov.querySelector('[data-el="fmtHint"]').textContent = FMT_HINTS[fmt] || '';
+  };
+  renderFmt();
+  ov.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { fmt = b.dataset.f; renderFmt(); });
   ov.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = b.dataset.r; ov.querySelectorAll('[data-r]').forEach((x) => x.classList.toggle('active', x === b)); });
   ov.querySelector('[data-el="go"]').onclick = async () => {
     let qs = `format=${fmt}`;
-    if (fmt !== 'json' && range !== 'all') {
+    const isBackup = fmt === 'json' || fmt === 'zip';
+    if (!isBackup && range !== 'all') {
       const now = new Date();
       if (range === 'month') { const { start, end } = monthRange(); qs += `&start_date=${start}&end_date=${end}`; }
       else { qs += `&start_date=${now.getFullYear()}-01-01&end_date=${now.getFullYear()}-12-31`; }
@@ -226,11 +237,20 @@ function openExport() {
   };
 }
 
-// 後端 MAX_CONTENT_LENGTH 是 16MB；留一點餘裕，太大的檔先在前端擋下
-const MAX_IMPORT_BYTES = 15 * 1024 * 1024;
+// 後端上限：JSON 走一般的 16MB（留一點餘裕），zip 是 backup_zip.MAX_ZIP_BYTES（512MB）。
+// 太大的檔先在前端擋下，不用傳完才被拒
+const MAX_IMPORT_BYTES = { json: 15 * 1024 * 1024, zip: 512 * 1024 * 1024 };
+const IMPORT_LIMIT_LABEL = { json: '15MB', zip: '512MB' };
 const IMPORT_KINDS = [
   ['records', '記錄'], ['wallets', '錢包'], ['debts', '欠款'], ['recurring', '定期'], ['budget', '預算'],
 ];
+
+function photoSummaryHtml(p) {
+  if (!p || (p.imported + p.kept + p.missing) === 0) return '';
+  const missing = p.missing ? `・缺檔 ${p.missing}` : '';
+  return `<div class="list-row"><span style="flex:1;color:var(--muted)">照片</span>
+      <span class="mono" style="font-size:13px;color:var(--text2)">還原 ${p.imported + p.kept}${missing}</span></div>`;
+}
 
 function importSummaryHtml(result) {
   const details = result.details || { records: result };
@@ -238,7 +258,7 @@ function importSummaryHtml(result) {
     const d = details[k];
     return `<div class="list-row"><span style="flex:1;color:var(--muted)">${label}</span>
       <span class="mono" style="font-size:13px;color:var(--text2)">新增 ${d.imported}・重複 ${d.duplicates}・無效 ${d.invalid}</span></div>`;
-  }).join('');
+  }).join('') + photoSummaryHtml(details.photos);
   return `<div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-lg)" data-el="summary">${rows}</div>`;
 }
 
@@ -246,8 +266,8 @@ function importSummaryHtml(result) {
  * 舊格式只能合併（後端會擋）。整批還原會清掉目前資料，送出前再確認一次。 */
 function openImport() {
   const ov = sheet('匯入備份', `
-    <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">備份檔（「匯出報表 → JSON 備份」下載的 .json）</div>
-    <input type="file" accept=".json,application/json" data-el="file" class="field" style="margin-bottom:var(--space-emphasis)">
+    <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">備份檔（「匯出報表 → 備份」的 .json，或「備份＋照片」的 .zip）</div>
+    <input type="file" accept=".json,.zip,application/json,application/zip" data-el="file" class="field" style="margin-bottom:var(--space-emphasis)">
     <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">方式</div>
     <div class="segment" data-el="mode" style="margin-bottom:var(--space-xs)"><button data-m="merge" class="active">合併</button><button data-m="replace">整批還原</button></div>
     <div data-el="modeHint" style="font-size:13px;color:var(--muted2);margin-bottom:18px;line-height:1.5"></div>
@@ -269,13 +289,21 @@ function openImport() {
   go.onclick = async () => {
     const file = ov.querySelector('[data-el="file"]').files[0];
     if (!file) { showToast('請先選擇備份檔', 'warning'); return; }
-    if (file.size > MAX_IMPORT_BYTES) { showToast('檔案超過 15MB，無法匯入', 'warning'); return; }
+    const kind = /\.zip$/i.test(file.name) || /zip/.test(file.type) ? 'zip' : 'json';
+    if (file.size > MAX_IMPORT_BYTES[kind]) { showToast(`檔案超過 ${IMPORT_LIMIT_LABEL[kind]}，無法匯入`, 'warning'); return; }
     if (!isOnline()) { showToast('匯入需要連線', 'warning'); return; }
     if (mode === 'replace' && !(await showConfirm('整批還原會先刪除目前所有資料，確定要繼續？', { confirmText: '刪除並還原' }))) return;
     go.disabled = true;
     try {
-      const text = await file.text();
-      const res = await apiCall(`/admin/api/accounting/import?mode=${mode}`, { method: 'POST', body: text });
+      let body;
+      if (kind === 'zip') {
+        showToast('上傳中，檔案大時要等一下…', 'info');
+        body = new FormData();
+        body.append('file', file, file.name);
+      } else {
+        body = await file.text();
+      }
+      const res = await apiCall(`/admin/api/accounting/import?mode=${mode}`, { method: 'POST', body });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '匯入失敗');
       ov.querySelector('[data-el="result"]').innerHTML = `${importSummaryHtml(data)}

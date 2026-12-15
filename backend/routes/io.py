@@ -1,9 +1,11 @@
 """
 routes/io.py — 匯出 / 匯入 API
 
-GET  /admin/api/accounting/export  匯出記帳記錄（CSV / Excel）或完整備份（JSON，格式 2.0）
-POST /admin/api/accounting/import  匯入 JSON 備份：
+GET  /admin/api/accounting/export  匯出記帳記錄（CSV / Excel）或完整備份（JSON，格式 2.0；
+     `format=zip` 為 JSON 加照片，串流送出）
+POST /admin/api/accounting/import  匯入備份：
      - 格式 2.0（完整備份）：`?mode=merge`（預設，合併）或 `?mode=replace`（整批還原）
+     - zip（含照片）：multipart 欄位 `file`，上限 `backup_zip.MAX_ZIP_BYTES`
      - 舊格式 1.0（只有記錄六個欄位）：只能合併
 """
 
@@ -18,8 +20,10 @@ from bson import ObjectId, json_util
 from bson.json_util import RELAXED_JSON_OPTIONS
 from flask import Blueprint, Response, jsonify, request
 from openpyxl.styles import Alignment, Font, PatternFill
+from werkzeug.exceptions import RequestEntityTooLarge
 
 import backup
+import backup_zip
 import db
 from extensions import (
     _cache_invalidate_user,
@@ -56,6 +60,77 @@ def neutralize_formula(value):
     return value
 
 
+def _dump_backup(backup_data: dict) -> bytes:
+    return json_util.dumps(
+        backup_data,
+        json_options=BACKUP_JSON_OPTIONS,
+        ensure_ascii=False,
+        indent=2,
+    ).encode("utf-8")
+
+
+def _export_zip():
+    """完整備份＋照片，串流送出 zip（不先在記憶體或硬碟組好整份檔案）。"""
+    user_oid = ObjectId(request.user_id)
+    backup_data = backup.build_backup(user_oid)
+    entries = backup_zip.photo_entries(user_oid, backup_data["records"])
+    filename = f"記帳備份含照片_{datetime.now().strftime('%Y%m%d')}.zip"
+    logger.info(
+        f"匯出 zip 備份：{backup_data['count']} 筆記錄、{len(entries)} 張照片"
+        f" (user: {request.email})"
+    )
+    return Response(
+        backup_zip.stream_zip(_dump_backup(backup_data), entries),
+        mimetype="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"backup.zip\"; filename*=UTF-8''{quote(filename)}",
+        },
+    )
+
+
+def _restore_response(mode: str, stats: dict):
+    _cache_invalidate_user(request.user_id)
+    rec = stats["records"]
+    logger.info(f"還原備份 (mode={mode}): {stats} (user: {request.email})")
+    return (
+        jsonify(
+            {
+                "version": backup.BACKUP_VERSION,
+                "mode": mode,
+                "imported": rec["imported"],
+                "duplicates": rec["duplicates"],
+                "invalid": rec["invalid"],
+                "total": rec["imported"] + rec["duplicates"] + rec["invalid"],
+                "details": stats,
+            }
+        ),
+        200,
+    )
+
+
+def _import_zip(mode: str):
+    """multipart 上傳的 zip 備份（欄位 file）；檔案由 werkzeug 放在暫存檔。"""
+    try:
+        upload = request.files.get("file")
+    except RequestEntityTooLarge:
+        limit_mb = backup_zip.MAX_ZIP_BYTES // (1024 * 1024)
+        return jsonify({"error": f"備份檔超過 {limit_mb}MB，無法匯入"}), 413
+    if upload is None:
+        return jsonify({"error": "請上傳 zip 備份檔（欄位 file）"}), 400
+    user_oid = ObjectId(request.user_id)
+    try:
+        data, zf, photos = backup_zip.open_backup_zip(
+            upload.stream, BACKUP_JSON_OPTIONS
+        )
+        with zf:
+            stats = backup.restore_backup(
+                data, user_oid, mode, MAX_IMPORT_RECORDS, photo_source=photos
+            )
+    except backup.BackupError as e:
+        return jsonify({"error": str(e)}), 400
+    return _restore_response(mode, stats)
+
+
 @bp.route("/admin/api/accounting/export", methods=["GET"])
 @limiter.limit("10 per hour")
 @require_auth
@@ -69,8 +144,10 @@ def export_accounting_records():
         end_date = request.args.get("end_date")
         record_type = request.args.get("type")
         export_format = request.args.get("format", "csv")
-        if export_format not in ("csv", "xlsx", "json"):
+        if export_format not in ("csv", "xlsx", "json", "zip"):
             export_format = "csv"
+        if export_format == "zip":
+            return _export_zip()
 
         query = {"user_id": ObjectId(request.user_id)}
 
@@ -109,12 +186,7 @@ def export_accounting_records():
             record_count = backup_data["count"]
             filename = filename_base + ".json"
             response = Response(
-                json_util.dumps(
-                    backup_data,
-                    json_options=BACKUP_JSON_OPTIONS,
-                    ensure_ascii=False,
-                    indent=2,
-                ).encode("utf-8"),
+                _dump_backup(backup_data),
                 mimetype="application/json",
                 headers={
                     "Content-Disposition": f"attachment; filename=\"backup.json\"; filename*=UTF-8''{quote(filename)}",
@@ -251,6 +323,14 @@ def import_accounting_records():
         return jsonify({"error": "資料庫未初始化"}), 500
 
     try:
+        mode = request.args.get("mode", "merge")
+        if mode not in backup.MODES:
+            return jsonify({"error": "匯入模式必須是 merge 或 replace"}), 400
+        # zip（含照片）走 multipart；只有這條路放寬上傳上限，要在讀 body 之前設定
+        if request.mimetype == "multipart/form-data":
+            request.max_content_length = backup_zip.MAX_ZIP_BYTES
+            return _import_zip(mode)
+
         # 用 json_util 解析，格式 2.0 的 {"$oid"}／{"$date"} 才能還原成 ObjectId／datetime。
         # 壞 JSON 回 400「格式錯誤」，不被下面的 except Exception 吞成 500
         try:
@@ -259,9 +339,6 @@ def import_accounting_records():
             )
         except Exception:
             data = None
-        mode = request.args.get("mode", "merge")
-        if mode not in backup.MODES:
-            return jsonify({"error": "匯入模式必須是 merge 或 replace"}), 400
 
         if backup.is_v2(data):
             user_oid = ObjectId(request.user_id)
@@ -269,23 +346,7 @@ def import_accounting_records():
                 stats = backup.restore_backup(data, user_oid, mode, MAX_IMPORT_RECORDS)
             except backup.BackupError as e:
                 return jsonify({"error": str(e)}), 400
-            _cache_invalidate_user(request.user_id)
-            rec = stats["records"]
-            logger.info(f"還原備份 (mode={mode}): {stats} (user: {request.email})")
-            return (
-                jsonify(
-                    {
-                        "version": backup.BACKUP_VERSION,
-                        "mode": mode,
-                        "imported": rec["imported"],
-                        "duplicates": rec["duplicates"],
-                        "invalid": rec["invalid"],
-                        "total": sum(rec.values()),
-                        "details": stats,
-                    }
-                ),
-                200,
-            )
+            return _restore_response(mode, stats)
 
         if mode != "merge":
             return (
