@@ -26,6 +26,18 @@ from main import app
 import auth as auth_module
 import db as db_module
 
+# 每支測試用新的帳號 ID：錢包不可同名、數量有上限（2d），共用固定帳號會互相干擾。
+# 測試之間不清空資料庫，固定帳號會累積前面測試建立的錢包。
+USER_ID = str(ObjectId())
+OTHER_ID = str(ObjectId())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_user_ids():
+    global USER_ID, OTHER_ID
+    USER_ID = str(ObjectId())
+    OTHER_ID = str(ObjectId())
+
 
 @pytest.fixture
 def client():
@@ -39,7 +51,7 @@ def client():
 @pytest.fixture
 def auth_headers():
     token = auth_module.generate_jwt(
-        "000000000000000000000301",
+        USER_ID,
         "restricted_test@example.com",
         "Restricted Test User",
     )
@@ -49,7 +61,7 @@ def auth_headers():
 @pytest.fixture
 def other_auth_headers():
     token = auth_module.generate_jwt(
-        "000000000000000000000302", "restricted_other@example.com", "Other User"
+        OTHER_ID, "restricted_other@example.com", "Other User"
     )
     return {"Authorization": f"Bearer {token}"}
 

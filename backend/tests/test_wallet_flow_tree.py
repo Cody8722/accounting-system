@@ -14,6 +14,7 @@ import sys
 from datetime import datetime
 
 import pytest
+from bson import ObjectId
 
 os.environ["TESTING"] = "true"
 os.environ["JWT_SECRET"] = "test-jwt-secret-key-for-testing-only"
@@ -22,6 +23,18 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from main import app
 import auth as auth_module
+
+# 每支測試用新的帳號 ID：錢包不可同名、數量有上限（2d），共用固定帳號會互相干擾。
+# 測試之間不清空資料庫，固定帳號會累積前面測試建立的錢包。
+USER_ID = str(ObjectId())
+OTHER_ID = str(ObjectId())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_user_ids():
+    global USER_ID, OTHER_ID
+    USER_ID = str(ObjectId())
+    OTHER_ID = str(ObjectId())
 
 
 @pytest.fixture
@@ -36,7 +49,7 @@ def client():
 @pytest.fixture
 def auth_headers():
     token = auth_module.generate_jwt(
-        "000000000000000000000401", "flowtree_test@example.com", "Flow Tree Test User"
+        USER_ID, "flowtree_test@example.com", "Flow Tree Test User"
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -44,7 +57,7 @@ def auth_headers():
 @pytest.fixture
 def other_auth_headers():
     token = auth_module.generate_jwt(
-        "000000000000000000000402", "flowtree_other@example.com", "Other User"
+        OTHER_ID, "flowtree_other@example.com", "Other User"
     )
     return {"Authorization": f"Bearer {token}"}
 
