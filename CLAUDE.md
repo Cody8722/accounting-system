@@ -92,7 +92,7 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
 - **欠款**：`debts.js`（我欠別人／別人欠我：清單、新增、還款收款記到指定錢包與位置；待還金額在手機帳本餘額條另列「可用」扣除；入口「我的 → 欠款」與餘額條「待還／待收」）
 - **其他**：`settings.js`（帳戶管理、分類設定入口、定期項目、欠款入口、資料同步、匯出、匯入備份（合併／整批還原）、照片瀏覽入口、記帳時記錄位置開關）
 
-各模組透過 `window.xxx` 暴露函式供 HTML `onclick` 呼叫，模組間狀態/事件經 `store.js` 解耦。
+事件一律用 `addEventListener` 綁定，不寫 `onclick=` 等行內屬性、也不寫行內 `<script>`（前端 CSP 的 `script-src` 不收 `'unsafe-inline'`，寫了會被瀏覽器擋；`backend/tests/test_frontend_csp.py` 會檢查）。`index.html` 在 `<head>` 先載入的 `js/head.js` 負責預先套主題與記錄啟動動畫時間。模組間狀態/事件經 `store.js` 解耦。
 
 PWA 相關：`frontend/v2/service-worker.js`（快取策略、版本號控制）、`manifest.json`、IndexedDB（離線讀取快取 + 寫入 outbox）。
 

@@ -116,7 +116,7 @@ function setupOfflineIndicator() {
 }
 
 // 啟動畫面（index.html 的 #splash）：Claude Design 做的 2.0 秒 SMIL 動畫（splash.svg，用 <img> 載入）。
-// 動畫從圖片載入完成那刻（index.html 的 onload 記在 window.__splashT）開始播，
+// 動畫從圖片載入完成那刻（js/head.js 記在 window.__splashT）開始播，
 // 所以要等「圖片載入後再過 SPLASH_ANIM_MS」才淡出，不能從頁面開始載入算起。
 // 改動畫長度時 SPLASH_ANIM_MS 要一起調；SPLASH_MAX_MS 是保險上限，避免圖片載不到時卡住。
 const SPLASH_ANIM_MS = 2050;
