@@ -396,9 +396,12 @@ function openRecurSheet() {
   document.body.appendChild(ov);
 }
 
-/** 離線樂觀寫入：一般收入/支出離線時不送後端，先入 outbox 並在 UI 立即呈現，回連後同步。 */
-async function offlineSave(payload, amount) {
-  const clientId = genClientId();
+/**
+ * 離線樂觀寫入：一般收入/支出離線時不送後端，先入 outbox 並在 UI 立即呈現，回連後同步。
+ * clientId：線上送出失敗才轉來的，要沿用同一個——請求可能其實已到後端、只是回應遺失，
+ * 同步時帶相同 client_id 才會被後端去重，不會多一筆。
+ */
+async function offlineSave(payload, amount, clientId = genClientId()) {
   const queued = { ...payload, client_id: clientId };
   // 離線支出可能現金不足；使用者既已決定要記這筆，帶 confirm_withdrawal 讓同步時自動提領補齊
   if (payload.type === 'expense') queued.confirm_withdrawal = true;
@@ -504,8 +507,15 @@ async function save() {
     return offlineSave(payload, amount || 0);
   }
 
+  // 瀏覽器說有網路，不代表連得到伺服器（Tailscale 沒開、伺服器關機；Android WebView 的 navigator.onLine
+  // 也可能一直是 true）。可離線記的這種，線上送出就先帶 client_id，送不出去時改存 outbox、沿用同一個 id。
+  const canQueue = !hasSplit && !recurring && !pendingPhotos.length;
+  const clientId = canQueue ? genClientId() : null;
+  const sent = clientId ? { ...payload, client_id: clientId } : payload;
+  const queueIfUnreachable = (err) => (err && err.offline && canQueue ? offlineSave(payload, amount || 0, clientId) : null);
+
   try {
-    const data = await apiJson('/admin/api/accounting/records', { method: 'POST', body: JSON.stringify(payload) });
+    const data = await apiJson('/admin/api/accounting/records', { method: 'POST', body: JSON.stringify(sent) });
     patchGeoLater(lateGeo, data.id);
     await finishSave(amount || 0, hasSplit, data.id);
   } catch (e) {
@@ -516,15 +526,18 @@ async function save() {
       try {
         const data2 = await apiJson('/admin/api/accounting/records', {
           method: 'POST',
-          body: JSON.stringify({ ...payload, confirm_withdrawal: true }),
+          body: JSON.stringify({ ...sent, confirm_withdrawal: true }),
         });
         patchGeoLater(lateGeo, data2.id);
         await finishSave(amount, hasSplit, data2.id);
       } catch (e2) {
+        // 離線記的支出同步時本來就自動帶 confirm_withdrawal，使用者也剛確認過提領
+        if (await queueIfUnreachable(e2) !== null) return;
         showToast(e2.message, 'error');
       }
       return;
     }
+    if (await queueIfUnreachable(e) !== null) return;
     showToast(e.message, 'error');
   }
 }

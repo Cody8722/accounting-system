@@ -3,7 +3,7 @@
  * ⚠️ 每次改動 v2 前端請更新 CACHE_NAME 版本號，讓用戶端取得新版。
  * 策略：App 殼與靜態資源 cache-first；API 請求一律走網路（不快取）。
  */
-const CACHE_NAME = 'accounting-v2-1.25.0';
+const CACHE_NAME = 'accounting-v2-1.27.1';
 const CORE = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const CORE = [
   './vendor/jsqr.js',
   './vendor/tabler-icons/tabler-icons.min.css',
   './vendor/tabler-icons/tabler-icons.woff2',
+  './js/head.js',
   './js/main.js',
   './js/config.js',
   './js/version.js',
@@ -47,6 +48,7 @@ const CORE = [
   './js/debts.js',
   './js/exif.js',
   './js/geo.js',
+  './js/native.js',
 ];
 
 self.addEventListener('install', (e) => {

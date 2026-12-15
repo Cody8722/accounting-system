@@ -98,6 +98,8 @@ async function updatePendingBadge() {
   el.style.display = n > 0 ? 'inline-flex' : 'none';
 }
 
+const OUTBOX_RETRY_MS = 30000;
+
 function setupOfflineIndicator() {
   setOfflineBadge(!isOnline());
   updatePendingBadge();
@@ -113,10 +115,18 @@ function setupOfflineIndicator() {
     showToast('已恢復連線', 'success', 2500);
     flushOutbox();
   });
+  // 「連不到伺服器」不一定伴隨 online 事件（Tailscale 重新連上、伺服器恢復；Android WebView 也不發），
+  // 所以有待同步項目時，回到前景就試一次、平常每 30 秒再試一次。flushOutbox 沒有項目時幾乎不花成本。
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') flushOutbox();
+  });
+  setInterval(async () => {
+    if (document.visibilityState === 'visible' && (await pendingCount()) > 0) flushOutbox();
+  }, OUTBOX_RETRY_MS);
 }
 
 // 啟動畫面（index.html 的 #splash）：Claude Design 做的 2.0 秒 SMIL 動畫（splash.svg，用 <img> 載入）。
-// 動畫從圖片載入完成那刻（index.html 的 onload 記在 window.__splashT）開始播，
+// 動畫從圖片載入完成那刻（js/head.js 記在 window.__splashT）開始播，
 // 所以要等「圖片載入後再過 SPLASH_ANIM_MS」才淡出，不能從頁面開始載入算起。
 // 改動畫長度時 SPLASH_ANIM_MS 要一起調；SPLASH_MAX_MS 是保險上限，避免圖片載不到時卡住。
 const SPLASH_ANIM_MS = 2050;
