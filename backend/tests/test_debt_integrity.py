@@ -188,3 +188,107 @@ class TestEditMembersRecomputesTotals:
         d = _get(client, headers, debt_id)
         assert d["paid_amount"] == 600
         assert d["is_settled"] is True
+
+
+class TestOverpaymentRejected:
+    def test_repay_exact_remaining_settles(self, client, headers):
+        debt_id = _create(client, headers)
+        client.post(f"{DEBTS}/{debt_id}/repay", json={"amount": 200}, headers=headers)
+        r = client.post(
+            f"{DEBTS}/{debt_id}/repay", json={"amount": 300}, headers=headers
+        )
+        assert r.status_code == 200
+        assert r.get_json()["is_settled"] is True
+
+    def test_repay_over_remaining_rejected_with_max(self, client, headers):
+        debt_id = _create(client, headers, debt_type="borrowed")
+        client.post(f"{DEBTS}/{debt_id}/repay", json={"amount": 200}, headers=headers)
+        r = client.post(
+            f"{DEBTS}/{debt_id}/repay", json={"amount": 300.5}, headers=headers
+        )
+        assert r.status_code == 400
+        body = r.get_json()
+        assert body["max_amount"] == 300
+        assert "最多可還 300" in body["error"]
+        d = _get(client, headers, debt_id)
+        assert d["paid_amount"] == 200
+        assert len(d["repayments"]) == 1
+
+    def test_lent_overpay_message_says_collect(self, client, headers):
+        debt_id = _create(client, headers)
+        r = client.post(
+            f"{DEBTS}/{debt_id}/repay", json={"amount": 501}, headers=headers
+        )
+        assert r.status_code == 400
+        assert "最多可收 500" in r.get_json()["error"]
+
+    def test_overpay_does_not_create_ledger_record(self, client, headers):
+        debt_id = _create(client, headers)
+        before = db_module.accounting_records_collection.count_documents(
+            {"debt_id": ObjectId(debt_id)}
+        )
+        client.post(f"{DEBTS}/{debt_id}/repay", json={"amount": 999}, headers=headers)
+        after = db_module.accounting_records_collection.count_documents(
+            {"debt_id": ObjectId(debt_id)}
+        )
+        assert after == before
+
+    def test_stale_read_cannot_overpay(self, client, headers):
+        """兩筆同時送出、各自都沒超額，但加起來超過：後到的那筆要被擋。"""
+        debt_id = _create(client, headers)
+        stale = copy.deepcopy(
+            db_module.debts_collection.find_one({"_id": ObjectId(debt_id)})
+        )
+        r1 = client.post(
+            f"{DEBTS}/{debt_id}/repay", json={"amount": 400}, headers=headers
+        )
+        assert r1.status_code == 200
+        with _with_stale_debt(debt_id, stale):
+            r2 = client.post(
+                f"{DEBTS}/{debt_id}/repay", json={"amount": 400}, headers=headers
+            )
+        assert r2.status_code == 400
+        assert r2.get_json()["max_amount"] == 100
+        assert _get(client, headers, debt_id)["paid_amount"] == 400
+
+    def test_member_over_share_rejected_with_max(self, client, headers):
+        debt_id = _create(
+            client,
+            headers,
+            amount=600,
+            members=[{"name": "Bob", "share": 300}, {"name": "Carol", "share": 300}],
+        )
+        client.post(
+            f"{DEBTS}/{debt_id}/members/0/repay", json={"amount": 100}, headers=headers
+        )
+        r = client.post(
+            f"{DEBTS}/{debt_id}/members/0/repay", json={"amount": 250}, headers=headers
+        )
+        assert r.status_code == 400
+        assert r.get_json()["max_amount"] == 200
+        assert "最多可收 200" in r.get_json()["error"]
+        d = _get(client, headers, debt_id)
+        assert d["members"][0]["paid_amount"] == 100
+        assert d["paid_amount"] == 100
+
+    def test_member_stale_read_cannot_overpay(self, client, headers):
+        debt_id = _create(
+            client,
+            headers,
+            amount=600,
+            members=[{"name": "Bob", "share": 300}, {"name": "Carol", "share": 300}],
+        )
+        stale = copy.deepcopy(
+            db_module.debts_collection.find_one({"_id": ObjectId(debt_id)})
+        )
+        client.post(
+            f"{DEBTS}/{debt_id}/members/0/repay", json={"amount": 200}, headers=headers
+        )
+        with _with_stale_debt(debt_id, stale):
+            r2 = client.post(
+                f"{DEBTS}/{debt_id}/members/0/repay",
+                json={"amount": 200},
+                headers=headers,
+            )
+        assert r2.status_code == 400
+        assert r2.get_json()["max_amount"] == 100

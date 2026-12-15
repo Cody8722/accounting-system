@@ -48,6 +48,38 @@ def _covers(paid, target):
     return round(paid or 0, 2) >= round(target or 0, 2)
 
 
+# 比較金額時容許的浮點誤差（不到半分）
+_CENT_EPS = 0.005
+
+
+def _remaining(target, paid):
+    return max(0.0, round((target or 0) - (paid or 0), 2))
+
+
+def _fmt_amount(value):
+    text = f"{value:,.2f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _overpay_response(debt_type, remaining):
+    """還款超過剩餘金額：回 400 並說明最多可還（收）多少。"""
+    verb = "收" if debt_type == "lent" else "還"
+    return (
+        jsonify(
+            {
+                "error": f"超過剩餘金額，最多可{verb} {_fmt_amount(remaining)}",
+                "max_amount": remaining,
+            }
+        ),
+        400,
+    )
+
+
+def _paid_at_most(field, limit):
+    """條件：已付欄位不超過 limit（舊文件可能沒有這個欄位，視為 0）。"""
+    return {"$or": [{field: {"$lte": limit}}, {field: {"$exists": False}}]}
+
+
 CASH_SHORT_MSG = "現金不足，請改從銀行付款，或先到錢包管理把錢領出來"
 
 
@@ -388,6 +420,10 @@ def add_repayment(debt_id):
             return jsonify({"error": "多人分帳請使用分帳成員還款功能"}), 400
 
         debt_type = existing.get("debt_type")
+        total = existing.get("amount", 0)
+        remaining = _remaining(total, existing.get("paid_amount"))
+        if repay_amount - remaining > _CENT_EPS:
+            return _overpay_response(debt_type, remaining)
         sync_type = "income" if debt_type == "lent" else "expense"
         ok, target = _flow_target(data, user_oid, sync_type, repay_amount)
         if not ok:
@@ -404,8 +440,13 @@ def add_repayment(debt_id):
             "note": str(data.get("note", ""))[:100],
         }
         # 原子累加：不依賴先前讀到的 paid_amount，同時送來的還款不會互相蓋掉
+        # 條件寫入：同時送出的還款各自沒超額、加起來卻超過時，後到的會被擋下
         updated = db.debts_collection.find_one_and_update(
-            {"_id": ObjectId(debt_id), "user_id": user_oid},
+            {
+                "_id": ObjectId(debt_id),
+                "user_id": user_oid,
+                **_paid_at_most("paid_amount", total - repay_amount + _CENT_EPS),
+            },
             {
                 "$push": {"repayments": repayment},
                 "$inc": {"paid_amount": repay_amount},
@@ -414,7 +455,14 @@ def add_repayment(debt_id):
             return_document=ReturnDocument.AFTER,
         )
         if not updated:
-            return jsonify({"error": "找不到該記錄或無權限操作"}), 404
+            current = db.debts_collection.find_one(
+                {"_id": ObjectId(debt_id), "user_id": user_oid}
+            )
+            if not current:
+                return jsonify({"error": "找不到該記錄或無權限操作"}), 404
+            return _overpay_response(
+                debt_type, _remaining(total, current.get("paid_amount"))
+            )
         is_settled = bool(updated.get("is_settled")) or _covers(
             updated.get("paid_amount"), updated.get("amount")
         )
@@ -507,13 +555,21 @@ def repay_member(debt_id, member_idx):
             return jsonify({"error": sync_category}), 400
 
         member = members[member_idx]
-        # 原子累加成員與欠款層級的已付，不依賴先前讀到的值
+        share = member.get("share", 0)
+        remaining = _remaining(share, member.get("paid_amount"))
+        if repay_amount - remaining > _CENT_EPS:
+            return _overpay_response(debt_type, remaining)
+
+        # 原子累加成員與欠款層級的已付，不依賴先前讀到的值；條件寫入擋掉同時超額
         prefix = f"members.{member_idx}"
         updated = db.debts_collection.find_one_and_update(
             {
                 "_id": ObjectId(debt_id),
                 "user_id": user_oid,
                 prefix: {"$exists": True},
+                **_paid_at_most(
+                    f"{prefix}.paid_amount", share - repay_amount + _CENT_EPS
+                ),
             },
             {
                 "$inc": {
@@ -525,7 +581,16 @@ def repay_member(debt_id, member_idx):
             return_document=ReturnDocument.AFTER,
         )
         if not updated:
-            return jsonify({"error": "找不到該記錄或無權限操作"}), 404
+            current = db.debts_collection.find_one(
+                {"_id": ObjectId(debt_id), "user_id": user_oid}
+            )
+            cur_members = (current or {}).get("members") or []
+            if member_idx >= len(cur_members):
+                return jsonify({"error": "找不到該記錄或無權限操作"}), 404
+            return _overpay_response(
+                debt_type,
+                _remaining(share, cur_members[member_idx].get("paid_amount")),
+            )
         upd_member = updated["members"][member_idx]
         if not upd_member.get("is_settled") and _covers(
             upd_member.get("paid_amount"), upd_member.get("share")

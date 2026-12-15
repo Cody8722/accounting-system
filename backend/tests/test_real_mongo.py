@@ -227,3 +227,29 @@ def test_parallel_repayments_are_all_counted(user):
     doc = real_find_one({"_id": ObjectId(debt_id)})
     assert doc["paid_amount"] == 100 * THREADS
     assert len(doc["repayments"]) == THREADS
+
+
+def test_parallel_repayments_cannot_exceed_amount(user):
+    """8 筆各 100 同時還一筆 500 的欠款：剛好 5 筆成功，其餘回 400，已付不超過 500。"""
+    with app.test_client() as c:
+        created = c.post(
+            "/admin/api/debts",
+            json={"debt_type": "borrowed", "person": "超額", "amount": 500},
+            headers=user["headers"],
+        )
+        assert created.status_code == 201, created.get_json()
+        debt_id = created.get_json()["id"]
+
+    def repay(c, i):
+        return c.post(
+            f"/admin/api/debts/{debt_id}/repay",
+            json={"amount": 100},
+            headers=user["headers"],
+        ).status_code
+
+    statuses = _run_parallel(repay)
+    assert statuses.count(200) == 5, statuses
+    assert statuses.count(400) == THREADS - 5, statuses
+    doc = db_module.debts_collection.find_one({"_id": ObjectId(debt_id)})
+    assert doc["paid_amount"] == 500
+    assert doc["is_settled"] is True

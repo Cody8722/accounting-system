@@ -485,7 +485,8 @@ class TestRepayDebt:
         assert r.status_code == 200
         assert r.get_json()["is_settled"] is True
 
-    def test_over_repay_marks_settled(self, client, auth_headers, lent_payload):
+    def test_over_repay_rejected_with_max(self, client, auth_headers, lent_payload):
+        """超過剩餘金額就拒絕，並提示最多可收／還多少（2026-12-16 使用者定案）。"""
         cr = client.post("/admin/api/debts", json=lent_payload, headers=auth_headers)
         debt_id = cr.get_json()["id"]
         r = client.post(
@@ -493,8 +494,13 @@ class TestRepayDebt:
             json={"amount": 9999},
             headers=auth_headers,
         )
-        assert r.status_code == 200
-        assert r.get_json()["is_settled"] is True
+        assert r.status_code == 400
+        body = r.get_json()
+        assert body["max_amount"] == 500
+        assert "500" in body["error"]
+        gr = client.get(f"/admin/api/debts/{debt_id}", headers=auth_headers)
+        assert gr.get_json()["paid_amount"] == 0
+        assert gr.get_json()["is_settled"] is False
 
     def test_lent_repay_creates_income_record(self, client, auth_headers, lent_payload):
         cr = client.post("/admin/api/debts", json=lent_payload, headers=auth_headers)
