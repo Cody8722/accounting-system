@@ -34,6 +34,19 @@ def _this_month_stats_url():
     return f"{ACCOUNTING}/stats?start_date={month}-01&end_date={month}-{last_day}"
 
 
+# 每支測試用新的帳號 ID：錢包不可同名、數量有上限（2d），共用固定帳號會互相干擾。
+# 測試之間不清空資料庫，固定帳號會累積前面測試建立的錢包。
+USER_ID = str(ObjectId())
+OTHER_ID = str(ObjectId())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_user_ids():
+    global USER_ID, OTHER_ID
+    USER_ID = str(ObjectId())
+    OTHER_ID = str(ObjectId())
+
+
 @pytest.fixture
 def client():
     app.config["TESTING"] = True
@@ -45,9 +58,7 @@ def client():
 
 @pytest.fixture
 def headers():
-    token = auth_module.generate_jwt(
-        "000000000000000000000401", "correctness@example.com", "Correctness"
-    )
+    token = auth_module.generate_jwt(USER_ID, "correctness@example.com", "Correctness")
     return {"Authorization": f"Bearer {token}"}
 
 
