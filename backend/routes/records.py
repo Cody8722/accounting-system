@@ -41,12 +41,16 @@ from extensions import (
     validate_record_type,
 )
 from routes.photos import _photo_dir
+from routes.record_links import (
+    CASH_WITHDRAWAL_UNIT,
+    _get_location_balance,
+    _shortfall,
+    prepare_edit,
+)
 
 DEFAULT_TZ_OFFSET_MIN = 480  # 舊記錄與退回伺服器時間時視為 UTC+8
 MAX_TZ_OFFSET_MIN = 14 * 60  # 現存時區最大偏移為 UTC±14
 MAX_FUTURE_SKEW = timedelta(days=1)  # 時間戳最多比伺服器現在晚一天（容忍時鐘誤差）
-
-CASH_WITHDRAWAL_UNIT = 1000  # 支出現金不足時，從銀行提領的最小單位（無條件進位）
 
 
 def _parse_client_id(data):
@@ -197,51 +201,6 @@ def _geo_field(data):
             "source": source,
         }
     }
-
-
-def _get_location_balance(user_oid, wallet_id, location):
-    """計算指定 (帳戶, 位置) 目前餘額：收入 − 支出 + 轉入 − 轉出。
-    wallet_id 可為 None（未分類帳戶），與其他帳戶一樣視為獨立的一個桶。
-    """
-
-    def _sum(match):
-        agg = list(
-            db.accounting_records_collection.aggregate(
-                [
-                    {"$match": match},
-                    {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
-                ]
-            )
-        )
-        return agg[0]["total"] if agg else 0.0
-
-    base = {"user_id": user_oid, "wallet_id": wallet_id, "location": location}
-    income = _sum({**base, "type": "income"})
-    expense = _sum({**base, "type": "expense"})
-    transfer_in = _sum(
-        {
-            "user_id": user_oid,
-            "wallet_id": wallet_id,
-            "type": "transfer",
-            "to_location": location,
-        }
-    )
-    transfer_out = _sum(
-        {
-            "user_id": user_oid,
-            "wallet_id": wallet_id,
-            "type": "transfer",
-            "from_location": location,
-        }
-    )
-    return income - expense + transfer_in - transfer_out
-
-
-def _shortfall(balance, amount):
-    """餘額付 amount 還差多少（算到分，<= 0 代表夠付）。
-    直接拿加總出來的浮點數比大小會誤判：100.1 + 200.2 < 300.3。
-    """
-    return round(amount - balance, 2)
 
 
 logger = logging.getLogger(__name__)
@@ -734,6 +693,13 @@ def update_accounting_record(record_id):
                 return jsonify({"error": wallet_id}), 400
             update_data["wallet_id"] = wallet_id
 
+        # 配對記錄連動（2c）：自動提領、受限資金、解鎖支出跟著改；現金不足要確認提領
+        error, finalize = prepare_edit(
+            existing_record, update_data, data, ObjectId(request.user_id)
+        )
+        if error is not None:
+            return error
+
         update_data["updated_at"] = datetime.now()
 
         operations = {"$set": update_data}
@@ -743,6 +709,7 @@ def update_accounting_record(record_id):
 
         if result.matched_count == 0:
             return jsonify({"error": "找不到該記錄"}), 404
+        finalize()
 
         _cache_invalidate_user(request.user_id)
         logger.info(f"更新記帳記錄: {record_id} (user: {request.email})")
