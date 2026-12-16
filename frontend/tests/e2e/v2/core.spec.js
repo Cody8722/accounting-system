@@ -120,6 +120,29 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.overlay.center [data-wallet]').filter({ hasText: 'E2E錢包' })).toHaveClass(/active/);
   });
 
+  test('明細：當月超過 200 筆也全部列出（自動抓下一頁）', async ({ page }) => {
+    // 塞到上個月，不影響其他測試看的當月；用匯入一次寫入，避開新增端點的限速
+    const d = new Date();
+    d.setDate(1);
+    d.setMonth(d.getMonth() - 1);
+    const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const records = Array.from({ length: 205 }, (_, i) => ({
+      type: 'expense', amount: 1, category: '早餐', location: 'bank',
+      date: `${month}-${String((i % 28) + 1).padStart(2, '0')}`, description: `分頁${i}`,
+    }));
+    const token = await authToken(page);
+    const res = await fetch(`${BACKEND}/admin/api/accounting/import?mode=merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ version: '2.0', records }),
+    });
+    expect(res.status).toBe(200);
+
+    await gotoLedger(page);
+    await page.click('.desktop-main [data-el="prev"]');
+    await expect(page.locator('.desktop-main .page-sub')).toContainText('共 205 筆', { timeout: 15000 });
+  });
+
   test('編輯記錄：改金額後明細更新', async ({ page }) => {
     await addRecordDesktop(page, '246', '午餐');
     await expect(page.locator('.desktop-main')).toContainText('246', { timeout: 10000 });
