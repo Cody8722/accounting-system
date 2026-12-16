@@ -169,12 +169,23 @@ def _build_account(client, headers):
 
 
 def _comparable(doc, id_of):
-    """去掉 _id／user_id／source_id，關聯改成對方的「原 ID」以便兩個帳號比對。"""
+    """去掉 _id／user_id／source_id，關聯改成對方的「原 ID」以便兩個帳號比對。
+    巢狀的關聯（例如欠款還款紀錄的 record_id）也一併換。"""
+
+    def conv(value):
+        if isinstance(value, ObjectId):
+            return id_of(value)
+        if isinstance(value, list):
+            return [conv(v) for v in value]
+        if isinstance(value, dict):
+            return {k: conv(v) for k, v in value.items()}
+        return value
+
     out = {}
     for key, value in doc.items():
         if key in ("_id", "user_id", "source_id"):
             continue
-        out[key] = id_of(value) if isinstance(value, ObjectId) else value
+        out[key] = conv(value)
     return out
 
 

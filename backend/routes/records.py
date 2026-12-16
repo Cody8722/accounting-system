@@ -797,6 +797,12 @@ def delete_accounting_record(record_id):
 
         _cleanup_record_photos(deleted)
 
+        # 刪除連動：欠款還款產生的記錄被刪，欠款已付退回（2c；延遲 import 避免循環）
+        if deleted.get("debt_id"):
+            from routes import debt_links
+
+            debt_links.on_record_deleted(deleted, ObjectId(request.user_id))
+
         # 刪除連動：若這筆支出曾觸發自動提領現金，一併刪除對應的轉帳記錄
         source_transfer_id = deleted.get("source_transfer_id")
         if source_transfer_id:

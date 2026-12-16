@@ -242,6 +242,7 @@ def create_debt():
                     "description": f"{'借給' if debt_type == 'lent' else '向'}"
                     f"{doc['person']}{'' if debt_type == 'lent' else '借'}",
                     "debt_id": result.inserted_id,
+                    "debt_role": "open",
                     "auto_generated": True,
                     "photos": [],
                     "created_at": now,
@@ -434,10 +435,13 @@ def add_repayment(debt_id):
         if not ok:
             return jsonify({"error": sync_category}), 400
 
+        record_oid = ObjectId()
         repayment = {
             "amount": repay_amount,
             "date": repay_date,
             "note": str(data.get("note", ""))[:100],
+            # 對應的記帳記錄：明細刪改那筆記錄時才找得到這一項（2c）
+            "record_id": record_oid,
         }
         # 原子累加：不依賴先前讀到的 paid_amount，同時送來的還款不會互相蓋掉
         # 條件寫入：同時送出的還款各自沒超額、加起來卻超過時，後到的會被擋下
@@ -475,12 +479,14 @@ def add_repayment(debt_id):
         person = existing.get("person", "")
         try:
             sync_record = {
+                "_id": record_oid,
                 "type": sync_type,
                 "amount": repay_amount,
                 "category": sync_category,
                 "date": repayment["date"],
                 "description": f"還款：{person}",
                 "debt_id": ObjectId(debt_id),
+                "debt_role": "repayment",
                 "auto_generated": True,
                 "photos": [],
                 "created_at": datetime.now(),
@@ -618,6 +624,8 @@ def repay_member(debt_id, member_idx):
                 "date": repay_date,
                 "description": f"還款：{member_name}",
                 "debt_id": ObjectId(debt_id),
+                "debt_role": "repayment",
+                "debt_member_idx": member_idx,
                 "auto_generated": True,
                 "photos": [],
                 "created_at": datetime.now(),

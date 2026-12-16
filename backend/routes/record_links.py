@@ -238,6 +238,16 @@ def prepare_edit(existing, update_data, data, user_oid):
     old_type = existing.get("type")
     type_changed = _final(update_data, existing, "type") != old_type
 
+    # 欠款產生的記錄：類型不能改；金額只先檢查剩餘，真正寫入欠款放在 finalize
+    # （延遲 import：debts.py 會 import records.py，模組層 import 會循環）
+    from routes import debt_links
+
+    debt_error, debt_apply = debt_links.prepare_record_edit(
+        existing, update_data, user_oid
+    )
+    if debt_error is not None:
+        return debt_error, None
+
     if existing.get("source_restricted_id"):
         unlock_partner = {"_id": existing["source_restricted_id"], "user_id": user_oid}
     elif existing.get("unlocked_at"):
@@ -292,5 +302,7 @@ def prepare_edit(existing, update_data, data, user_oid):
     def finalize():
         for op in later:
             op()
+        if debt_apply is not None:
+            debt_apply()
 
     return None, finalize

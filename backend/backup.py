@@ -231,6 +231,13 @@ def clean_record(src: Any) -> Optional[dict]:
     for flag in ("auto_generated", "debt_deleted"):
         if isinstance(src.get(flag), bool):
             out[flag] = src[flag]
+    # 欠款產生的記錄是開帳還是還款、哪位成員（2c 刪改連動欠款用）
+    if src.get("debt_role") in ("open", "repayment"):
+        out["debt_role"] = src["debt_role"]
+    member_idx = src.get("debt_member_idx")
+    if isinstance(member_idx, int) and not isinstance(member_idx, bool):
+        if member_idx >= 0:
+            out["debt_member_idx"] = member_idx
     if "photos" in src:
         out["photos"] = _clean_photos(src["photos"])
     return out
@@ -265,9 +272,15 @@ def _clean_repayments(raw: Any) -> List[dict]:
         ok_amount, amount = validate_amount(r.get("amount"))
         ok_date, _ = validate_date(r.get("date"))
         if ok_amount and ok_date:
-            out.append(
-                {"amount": amount, "date": r["date"], "note": _text(r.get("note"), 100)}
-            )
+            entry = {
+                "amount": amount,
+                "date": r["date"],
+                "note": _text(r.get("note"), 100),
+            }
+            # 對應的記帳記錄（2c）；還原時跟其他關聯一樣依新舊 ID 改寫
+            if "record_id" in r:
+                entry["record_id"] = _oid(r["record_id"])
+            out.append(entry)
     return out
 
 
@@ -580,6 +593,15 @@ def restore_backup(
             for key in REFS.get(name, ()):
                 if out.get(key) is not None:
                     out[key] = resolve(out[key])
+            if name == "debts":
+                out["repayments"] = [
+                    (
+                        {**r, "record_id": resolve(r["record_id"])}
+                        if r.get("record_id") is not None
+                        else r
+                    )
+                    for r in out["repayments"]
+                ]
             if name == "wallets" and out["is_default"]:
                 out["is_default"] = not has_default
                 has_default = True
