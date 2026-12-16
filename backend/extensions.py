@@ -12,6 +12,7 @@ import re
 import time
 import logging
 from collections import defaultdict
+from decimal import ROUND_HALF_UP, Decimal
 from functools import wraps
 from typing import Any, Dict, Optional, Tuple
 
@@ -187,8 +188,13 @@ def validate_objectid(oid_string: str) -> bool:
         return False
 
 
+def round_cents(value: float) -> float:
+    """四捨五入到分（一般的四捨五入；內建 round 遇到 .5 會取偶數，例如 0.125 → 0.12）。"""
+    return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 def validate_amount(amount: Any) -> Tuple[bool, Any]:
-    """驗證金額（必須 > 0、有限數值、非布林、不超過上限）"""
+    """驗證金額（必須 > 0、有限數值、非布林、不超過上限），回傳四捨五入到分的值"""
     # 布林是 int 的子類別，float(True) 會變成 1.0 而通過，必須先擋掉
     if isinstance(amount, bool):
         return False, "金額格式錯誤"
@@ -198,6 +204,9 @@ def validate_amount(amount: Any) -> Tuple[bool, Any]:
             return False, "金額必須大於 0"
         if amount_float > MAX_AMOUNT:
             return False, f"金額不得超過 {MAX_AMOUNT:,.2f}"
+        amount_float = round_cents(amount_float)
+        if amount_float <= 0:  # 不到 0.005 的正數，四捨五入後是 0
+            return False, "金額必須大於 0"
         return True, amount_float
     except (ValueError, TypeError):
         return False, "金額格式錯誤"
@@ -207,6 +216,7 @@ def validate_non_negative_amount(amount: Any) -> Tuple[bool, Any]:
     """驗證可為 0 的金額（預算、分帳份額這類「0 代表沒有」的欄位）。
 
     規則同 validate_amount，但允許 0：有限數值、非布林、0 <= 值 <= MAX_AMOUNT。
+    回傳四捨五入到分的值。
     """
     if isinstance(amount, bool):
         return False, "金額格式錯誤"
@@ -218,7 +228,7 @@ def validate_non_negative_amount(amount: Any) -> Tuple[bool, Any]:
         return False, "金額必須為非負數字"
     if amount_float > MAX_AMOUNT:
         return False, f"金額不得超過 {MAX_AMOUNT:,.2f}"
-    return True, amount_float
+    return True, round_cents(amount_float)
 
 
 def validate_date(date_string: str) -> Tuple[bool, str]:
