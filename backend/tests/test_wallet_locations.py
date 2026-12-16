@@ -656,9 +656,10 @@ class TestDeleteCascade:
         ).get_json()["total"]
         assert after == before - 1
 
-    def test_delete_transfer_directly_does_not_touch_expense(
+    def test_delete_auto_transfer_directly_is_blocked(
         self, client, auth_headers, wallet_a
     ):
+        """2c 定案（2026-12-16）：自動提領不能單獨刪，要刪請刪支出。"""
         client.post(
             "/admin/api/accounting/records",
             json=_income(1000, wallet_a, location="bank"),
@@ -678,11 +679,15 @@ class TestDeleteCascade:
         del_r = client.delete(
             f"/admin/api/accounting/records/{transfer_id}", headers=auth_headers
         )
-        assert del_r.status_code == 200
+        assert del_r.status_code == 400
         assert (
             db_module.accounting_records_collection.find_one(
                 {"_id": ObjectId(expense_id)}
             )
+            is not None
+        )
+        assert (
+            db_module.accounting_records_collection.find_one({"_id": transfer_id})
             is not None
         )
 

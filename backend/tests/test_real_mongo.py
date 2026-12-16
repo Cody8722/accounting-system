@@ -170,6 +170,63 @@ def test_parallel_same_client_id_creates_exactly_one_record(user):
     assert count == 1
 
 
+def test_parallel_resend_with_withdrawal_leaves_no_orphan_transfer(user):
+    """離線重送競態（2c）：同一 client_id 的支出同時送達、都要自動提領時，
+    撞唯一索引的那些請求要把自己先寫的提領刪掉，最後只剩一組支出＋提領。"""
+    with app.test_client() as c:
+        w = c.post("/admin/api/wallets", json={"name": "提領"}, headers=user["headers"])
+        assert w.status_code == 201
+        wallet_id = w.get_json()["id"]
+        r = c.post(
+            f"{ACCOUNTING}/records",
+            json={
+                "type": "income",
+                "amount": 50000,
+                "category": "測試",
+                "date": _today(),
+                "wallet_id": wallet_id,
+                "location": "bank",
+            },
+            headers=user["headers"],
+        )
+        assert r.status_code == 201, r.get_json()
+
+    client_id = str(uuid.uuid4())
+    coll = db_module.accounting_records_collection
+    real_find_one = coll.find_one
+
+    def slow_find_one(query=None, *args, **kwargs):
+        # 拉大「查無重複」到「寫入」之間的空窗，讓每個請求都先寫了提領
+        doc = real_find_one(query, *args, **kwargs)
+        if query and query.get("client_id") == client_id and doc is None:
+            time.sleep(0.15)
+        return doc
+
+    def create(c, i):
+        r = c.post(
+            f"{ACCOUNTING}/records",
+            json={
+                "type": "expense",
+                "amount": 300,
+                "category": "測試",
+                "date": _today(),
+                "wallet_id": wallet_id,
+                "confirm_withdrawal": True,
+                "client_id": client_id,
+            },
+            headers=user["headers"],
+        )
+        return r.status_code
+
+    with mock.patch.object(coll, "find_one", side_effect=slow_find_one):
+        statuses = _run_parallel(create)
+    assert all(s in (200, 201) for s in statuses), statuses
+    owner = ObjectId(user["id"])
+    assert coll.count_documents({"user_id": owner, "client_id": client_id}) == 1
+    transfers = coll.count_documents({"user_id": owner, "type": "transfer"})
+    assert transfers == 1, transfers
+
+
 def test_parallel_recurring_apply_creates_exactly_one_record(user):
     with app.test_client() as c:
         r = c.post(
