@@ -41,12 +41,16 @@ from extensions import (
     validate_record_type,
 )
 from routes.photos import _photo_dir
+from routes.record_links import (
+    CASH_WITHDRAWAL_UNIT,
+    _get_location_balance,
+    _shortfall,
+    prepare_edit,
+)
 
 DEFAULT_TZ_OFFSET_MIN = 480  # 舊記錄與退回伺服器時間時視為 UTC+8
 MAX_TZ_OFFSET_MIN = 14 * 60  # 現存時區最大偏移為 UTC±14
 MAX_FUTURE_SKEW = timedelta(days=1)  # 時間戳最多比伺服器現在晚一天（容忍時鐘誤差）
-
-CASH_WITHDRAWAL_UNIT = 1000  # 支出現金不足時，從銀行提領的最小單位（無條件進位）
 
 
 def _parse_client_id(data):
@@ -197,51 +201,6 @@ def _geo_field(data):
             "source": source,
         }
     }
-
-
-def _get_location_balance(user_oid, wallet_id, location):
-    """計算指定 (帳戶, 位置) 目前餘額：收入 − 支出 + 轉入 − 轉出。
-    wallet_id 可為 None（未分類帳戶），與其他帳戶一樣視為獨立的一個桶。
-    """
-
-    def _sum(match):
-        agg = list(
-            db.accounting_records_collection.aggregate(
-                [
-                    {"$match": match},
-                    {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
-                ]
-            )
-        )
-        return agg[0]["total"] if agg else 0.0
-
-    base = {"user_id": user_oid, "wallet_id": wallet_id, "location": location}
-    income = _sum({**base, "type": "income"})
-    expense = _sum({**base, "type": "expense"})
-    transfer_in = _sum(
-        {
-            "user_id": user_oid,
-            "wallet_id": wallet_id,
-            "type": "transfer",
-            "to_location": location,
-        }
-    )
-    transfer_out = _sum(
-        {
-            "user_id": user_oid,
-            "wallet_id": wallet_id,
-            "type": "transfer",
-            "from_location": location,
-        }
-    )
-    return income - expense + transfer_in - transfer_out
-
-
-def _shortfall(balance, amount):
-    """餘額付 amount 還差多少（算到分，<= 0 代表夠付）。
-    直接拿加總出來的浮點數比大小會誤判：100.1 + 200.2 < 300.3。
-    """
-    return round(amount - balance, 2)
 
 
 logger = logging.getLogger(__name__)
@@ -480,6 +439,7 @@ def add_accounting_record():
             return jsonify({"error": wallet_id}), 400
 
         source_transfer_id = None
+        pending_transfer = None
 
         if record_type == "income":
             # 收入：位置必填，使用者手動選銀行或現金
@@ -512,9 +472,6 @@ def add_accounting_record():
                         ),
                         409,
                     )
-                # 使用者已確認：先寫入提領轉帳、再寫入支出。沒有 DB transaction，
-                # 刻意用這個順序——萬一第二步失敗，殘留的是「多一筆轉帳」（可回溯、
-                # 可補救），而不是「現金憑空減少卻沒有任何紀錄可查」。
                 transfer_doc = {
                     "user_id": user_oid,
                     "type": "transfer",
@@ -530,10 +487,19 @@ def add_accounting_record():
                     "updated_at": datetime.now(),
                     **time_fields,
                 }
-                transfer_result = db.accounting_records_collection.insert_one(
-                    transfer_doc
-                )
-                source_transfer_id = transfer_result.inserted_id
+                if client_id is None:
+                    # 使用者已確認：先寫入提領轉帳、再寫入支出。沒有 DB transaction，
+                    # 刻意用這個順序——萬一第二步失敗，殘留的是「多一筆轉帳」（可回溯、
+                    # 可補救），而不是「現金憑空減少卻沒有任何紀錄可查」。
+                    transfer_result = db.accounting_records_collection.insert_one(
+                        transfer_doc
+                    )
+                    source_transfer_id = transfer_result.inserted_id
+                else:
+                    # 帶 client_id（離線重送）：先寫支出佔住冪等位置，成功了才寫提領。
+                    # 若先寫提領，同時重送的請求會互相看到對方暫時寫入的提領而誤判現金夠，
+                    # 輸的一方再刪掉自己的提領後，贏的那筆就沒有提領、現金變負
+                    pending_transfer = transfer_doc
                 location = "cash"
 
         # record_type 到這裡只會是 "income" 或 "expense"（transfer/restricted 已在上面擋掉）。
@@ -565,15 +531,19 @@ def add_accounting_record():
                 primary_id = result.inserted_id
             except DuplicateKeyError:
                 # 競態：另一個帶相同 client_id 的請求已先寫入 → 回既有（冪等安全網）。
-                # 這次請求先寫的自動提領已經沒有支出會指向它，留著就是孤兒，一併刪掉
-                if source_transfer_id is not None:
-                    db.accounting_records_collection.delete_one(
-                        {"_id": source_transfer_id, "user_id": user_oid}
-                    )
+                # 帶 client_id 時提領還沒寫（見上），不會留下孤兒提領
                 existing = _find_by_client_id(user_oid, client_id)
                 if existing is not None:
                     return _deduped_response(existing)
                 raise
+            if pending_transfer is not None:
+                transfer_result = db.accounting_records_collection.insert_one(
+                    pending_transfer
+                )
+                db.accounting_records_collection.update_one(
+                    {"_id": primary_id},
+                    {"$set": {"source_transfer_id": transfer_result.inserted_id}},
+                )
 
         restricted_id = None
         if restricted_amount is not None:
@@ -734,6 +704,13 @@ def update_accounting_record(record_id):
                 return jsonify({"error": wallet_id}), 400
             update_data["wallet_id"] = wallet_id
 
+        # 配對記錄連動（2c）：自動提領、受限資金、解鎖支出跟著改；現金不足要確認提領
+        error, finalize = prepare_edit(
+            existing_record, update_data, data, ObjectId(request.user_id)
+        )
+        if error is not None:
+            return error
+
         update_data["updated_at"] = datetime.now()
 
         operations = {"$set": update_data}
@@ -743,6 +720,7 @@ def update_accounting_record(record_id):
 
         if result.matched_count == 0:
             return jsonify({"error": "找不到該記錄"}), 404
+        finalize()
 
         _cache_invalidate_user(request.user_id)
         logger.info(f"更新記帳記錄: {record_id} (user: {request.email})")

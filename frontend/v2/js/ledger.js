@@ -536,8 +536,16 @@ function openEditIncomeExpense(record) {
     }
     // 已同步的 server 記錄：離線不可編輯
     if (!isOnline()) { showToast('編輯已同步記錄需連線', 'warning'); return; }
+    const put = (payload) => apiJson(`/admin/api/accounting/records/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
     try {
-      await apiJson(`/admin/api/accounting/records/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+      try {
+        await put(body);
+      } catch (e) {
+        // 支出改大（或收入改支出）現金不足：同新增，跳確認框，確認後帶 confirm_withdrawal 重送
+        if (!(e.status === 409 && e.body && e.body.error === 'cash_insufficient')) throw e;
+        if (!(await showConfirm(e.body.message, { confirmText: '確認提領', danger: false }))) return;
+        await put({ ...body, confirm_withdrawal: true });
+      }
       showToast('已更新', 'success'); cleanupPhotoUrls(); ov.remove(); emit('records:changed');
     } catch (e) { showToast(e.message, 'error'); }
   };

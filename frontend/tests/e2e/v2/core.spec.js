@@ -132,6 +132,20 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.desktop-main')).toContainText('250', { timeout: 10000 });
   });
 
+  test('編輯支出改大、現金不足：跳確認提領，確認後才更新', async ({ page }) => {
+    await addRecordDesktop(page, '357', '晚餐');
+    await expect(page.locator('.desktop-main')).toContainText('357', { timeout: 10000 });
+    await page.locator('.desktop-main [data-id]').filter({ hasText: '357' }).first().click();
+    await page.waitForSelector('.overlay [data-el="save"]', { timeout: 10000 });
+    await page.fill('.overlay [data-el="amount"]', '98357');
+    await page.click('.overlay [data-el="save"]');
+    const dialog = page.locator('.sheet.dialog');
+    await expect(dialog).toContainText('提領', { timeout: 10000 });
+    await dialog.locator('[data-act="ok"]').click();
+    await page.waitForSelector('.overlay', { state: 'detached', timeout: 10000 });
+    await expect(page.locator('.desktop-main')).toContainText('98,357', { timeout: 10000 });
+  });
+
   test('刪除記錄：確認後從明細消失', async ({ page }) => {
     await addRecordDesktop(page, '468', '晚餐');
     await expect(page.locator('.desktop-main')).toContainText('468', { timeout: 10000 });

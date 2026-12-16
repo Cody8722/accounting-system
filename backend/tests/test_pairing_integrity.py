@@ -259,6 +259,42 @@ class TestUnlockClientId:
         assert _coll().find_one({"_id": ObjectId(rid)})["type"] == "restricted"
 
 
+class TestExpenseClientIdWithdrawal:
+    def _post(self, client, headers, wallet):
+        return client.post(
+            RECORDS,
+            json={
+                "type": "expense",
+                "amount": 300,
+                "category": "測試",
+                "date": _today(),
+                "wallet_id": wallet,
+                "confirm_withdrawal": True,
+                "client_id": "exp-wd-1",
+            },
+            headers=headers,
+        )
+
+    def test_withdrawal_linked_and_resend_adds_nothing(
+        self, client, headers, wallet, user_id
+    ):
+        """帶 client_id 時先寫支出再寫提領，仍要正確連上；重送不再多提領。"""
+        _income(client, headers, wallet, 5000)
+
+        r1 = self._post(client, headers, wallet)
+        r2 = self._post(client, headers, wallet)
+
+        assert r1.status_code == 201
+        assert r2.status_code == 200
+        expense = _coll().find_one({"_id": ObjectId(r1.get_json()["id"])})
+        transfers = list(
+            _coll().find({"user_id": ObjectId(user_id), "type": "transfer"})
+        )
+        assert len(transfers) == 1
+        assert expense["source_transfer_id"] == transfers[0]["_id"]
+        assert transfers[0]["amount"] == 1000
+
+
 class TestFullyRestrictedClientId:
     def test_resent_fully_restricted_income_creates_one(self, client, headers, wallet):
         body = {"restricted_amount": 800, "client_id": "full-restricted-1"}
