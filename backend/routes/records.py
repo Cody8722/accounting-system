@@ -279,9 +279,10 @@ def get_accounting_records():
         total = db.accounting_records_collection.count_documents(query)
         total_pages = math.ceil(total / limit) if total > 0 else 1
 
+        # 同值時再以 _id 排：分頁才穩定，同一天的多筆記錄跨頁不會重複或漏掉（2e）
         records = list(
             db.accounting_records_collection.find(query)
-            .sort(sort_field, sort_dir)
+            .sort([(sort_field, sort_dir), ("_id", sort_dir)])
             .skip((page - 1) * limit)
             .limit(limit)
         )

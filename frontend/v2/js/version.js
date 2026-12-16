@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.28.0';
-export const RELEASE_NOTE = '編輯記錄會連動配對記錄：支出改大現金不足會詢問提領、改小時提領跟著縮；解鎖的收入與支出金額同步';
+export const APP_VERSION = '1.28.1';
+export const RELEASE_NOTE = '明細一個月超過 200 筆時，現在會全部列出';
