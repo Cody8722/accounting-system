@@ -439,6 +439,7 @@ def add_accounting_record():
             return jsonify({"error": wallet_id}), 400
 
         source_transfer_id = None
+        pending_transfer = None
 
         if record_type == "income":
             # 收入：位置必填，使用者手動選銀行或現金
@@ -471,9 +472,6 @@ def add_accounting_record():
                         ),
                         409,
                     )
-                # 使用者已確認：先寫入提領轉帳、再寫入支出。沒有 DB transaction，
-                # 刻意用這個順序——萬一第二步失敗，殘留的是「多一筆轉帳」（可回溯、
-                # 可補救），而不是「現金憑空減少卻沒有任何紀錄可查」。
                 transfer_doc = {
                     "user_id": user_oid,
                     "type": "transfer",
@@ -489,10 +487,19 @@ def add_accounting_record():
                     "updated_at": datetime.now(),
                     **time_fields,
                 }
-                transfer_result = db.accounting_records_collection.insert_one(
-                    transfer_doc
-                )
-                source_transfer_id = transfer_result.inserted_id
+                if client_id is None:
+                    # 使用者已確認：先寫入提領轉帳、再寫入支出。沒有 DB transaction，
+                    # 刻意用這個順序——萬一第二步失敗，殘留的是「多一筆轉帳」（可回溯、
+                    # 可補救），而不是「現金憑空減少卻沒有任何紀錄可查」。
+                    transfer_result = db.accounting_records_collection.insert_one(
+                        transfer_doc
+                    )
+                    source_transfer_id = transfer_result.inserted_id
+                else:
+                    # 帶 client_id（離線重送）：先寫支出佔住冪等位置，成功了才寫提領。
+                    # 若先寫提領，同時重送的請求會互相看到對方暫時寫入的提領而誤判現金夠，
+                    # 輸的一方再刪掉自己的提領後，贏的那筆就沒有提領、現金變負
+                    pending_transfer = transfer_doc
                 location = "cash"
 
         # record_type 到這裡只會是 "income" 或 "expense"（transfer/restricted 已在上面擋掉）。
@@ -524,15 +531,19 @@ def add_accounting_record():
                 primary_id = result.inserted_id
             except DuplicateKeyError:
                 # 競態：另一個帶相同 client_id 的請求已先寫入 → 回既有（冪等安全網）。
-                # 這次請求先寫的自動提領已經沒有支出會指向它，留著就是孤兒，一併刪掉
-                if source_transfer_id is not None:
-                    db.accounting_records_collection.delete_one(
-                        {"_id": source_transfer_id, "user_id": user_oid}
-                    )
+                # 帶 client_id 時提領還沒寫（見上），不會留下孤兒提領
                 existing = _find_by_client_id(user_oid, client_id)
                 if existing is not None:
                     return _deduped_response(existing)
                 raise
+            if pending_transfer is not None:
+                transfer_result = db.accounting_records_collection.insert_one(
+                    pending_transfer
+                )
+                db.accounting_records_collection.update_one(
+                    {"_id": primary_id},
+                    {"$set": {"source_transfer_id": transfer_result.inserted_id}},
+                )
 
         restricted_id = None
         if restricted_amount is not None:
