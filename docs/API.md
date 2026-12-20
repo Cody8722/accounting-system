@@ -1073,9 +1073,15 @@ GET /admin/api/accounting/stats?start_date=2024-02-01&end_date=2024-02-28
       "_id": "交通",
       "total": 3200
     }
-  ]
+  ],
+  "location_stats": {
+    "income": { "bank": 48000, "cash": 2000, "none": 0 },
+    "expense": { "bank": 20000, "cash": 12500, "none": 0 }
+  }
 }
 ```
+
+`location_stats`：本期收入、支出各按銀行（`bank`）／現金（`cash`）拆開，沒有位置的舊資料歸 `none`；套用同樣的期間與 `wallet_ids`／`categories` 篩選，內部轉移與受限資金不算。
 
 ---
 

@@ -1,6 +1,6 @@
 /**
- * stats.js — 統計：分類佔比甜甜圈 + 月度收支長條 + 支出趨勢折線（皆互動）。
- * 串 GET stats（當月分類）、GET trends（近 6 月）。
+ * stats.js — 統計：分類佔比甜甜圈 + 銀行／現金 + 月度收支長條 + 支出趨勢折線。
+ * 串 GET stats（當月分類、位置拆分）、GET trends（近 6 月）、GET wallets/location-summary（目前餘額）。
  */
 
 import { apiJson } from './api.js';
@@ -8,16 +8,76 @@ import { categoryMeta } from './config.js';
 import { fmtMoney, escapeHtml } from './utils.js';
 import { monthRange } from './store.js';
 import { donut, bars, line } from './charts.js';
-import { lockQueryParams, lockBadgeHtml, bindLockBadge } from './lock.js';
+import { lockQueryParams, lockBadgeHtml, bindLockBadge, isLocked, lockSelection } from './lock.js';
+import { LOCATION_META } from './wallet.js';
 
 async function fetchData() {
   const { start, end } = monthRange();
   const lock = lockQueryParams();
-  const [stats, trends] = await Promise.all([
+  const [stats, trends, summary] = await Promise.all([
     apiJson(`/admin/api/accounting/stats?start_date=${start}&end_date=${end}${lock}`),
     apiJson(`/admin/api/accounting/trends?months=6${lock}`),
+    // 目前餘額分布；抓不到只少這張卡，不影響其他統計
+    apiJson('/admin/api/wallets/location-summary').catch(() => null),
   ]);
-  return { stats, trends };
+  return { stats, trends, summary };
+}
+
+/** 鎖定模式選了錢包時只算那些錢包（只鎖分類時餘額不分分類，照算全部） */
+function lockedWallets(wallets) {
+  const ids = isLocked() ? lockSelection().walletIds : [];
+  return ids.length ? wallets.filter((w) => ids.includes(w.wallet_id)) : wallets;
+}
+
+const nonZero = (v) => Math.abs(v || 0) >= 0.005;
+
+/** 銀行／現金：目前餘額分布（含各錢包）＋本期收支按位置拆 */
+export function locationCard(stats, summary) {
+  const wallets = summary ? lockedWallets(summary.wallets || []) : [];
+  const bal = { bank: 0, cash: 0, none: 0 };
+  for (const w of wallets) {
+    bal.bank += w.locations?.bank?.balance || 0;
+    bal.cash += w.locations?.cash?.balance || 0;
+    bal.none += w.unclassified_balance || 0;
+  }
+  const flow = stats.location_stats || { income: {}, expense: {} };
+  const locs = ['bank', 'cash'];
+  const labelOf = (k) => (k === 'none' ? '未分類' : LOCATION_META[k].label);
+  const iconOf = (k) => (k === 'none' ? 'ti-help-circle' : LOCATION_META[k].icon);
+  const balKeys = nonZero(bal.none) ? [...locs, 'none'] : locs;
+  const flowKeys = nonZero(flow.income?.none) || nonZero(flow.expense?.none) ? [...locs, 'none'] : locs;
+  const shown = wallets.filter((w) => nonZero(w.total_balance) || nonZero(w.unclassified_balance)
+    || locs.some((k) => nonZero(w.locations?.[k]?.balance)));
+
+  const wrap = document.createElement('div');
+  wrap.className = 'card';
+  wrap.dataset.el = 'locationCard';
+  wrap.style.cssText = 'padding:18px';
+  const tile = (k) => `<div data-loc="${k}" style="flex:1;min-width:0;background:var(--fill);border-radius:12px;padding:12px">
+      <div style="font-size:var(--text-base);color:var(--muted2)"><i class="ti ${iconOf(k)}"></i> ${labelOf(k)}</div>
+      <div class="mono" data-el="bal" style="font-weight:500;font-size:var(--text-xl, 20px);color:var(--text);margin-top:4px">${summary ? fmtMoney(bal[k]) : '—'}</div>
+    </div>`;
+  const flowRow = (k) => `<div data-flow="${k}" style="display:flex;align-items:center;gap:10px;font-size:var(--text-emphasis)">
+      <span style="flex:1;color:var(--text)"><i class="ti ${iconOf(k)}" style="color:var(--muted2)"></i> ${labelOf(k)}</span>
+      <span class="mono" data-el="in" style="min-width:90px;text-align:right;color:var(--income)">${fmtMoney(flow.income?.[k] || 0)}</span>
+      <span class="mono" data-el="out" style="min-width:90px;text-align:right;color:var(--expense)">${fmtMoney(flow.expense?.[k] || 0)}</span>
+    </div>`;
+  const walletRow = (w) => `<div style="display:flex;align-items:center;gap:10px;font-size:13px">
+      <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text2)">${escapeHtml(w.name || '未分類')}</span>
+      <span class="mono" style="min-width:90px;text-align:right;color:var(--text2)">${fmtMoney(w.locations?.bank?.balance || 0)}</span>
+      <span class="mono" style="min-width:90px;text-align:right;color:var(--text2)">${fmtMoney(w.locations?.cash?.balance || 0)}</span>
+    </div>`;
+  wrap.innerHTML = `<div style="font-weight:600;font-size:15px;color:var(--text);margin-bottom:var(--space-base)">銀行／現金</div>
+    <div style="font-size:var(--text-base);color:var(--muted2);margin-bottom:var(--space-2xs)">目前餘額</div>
+    <div style="display:flex;gap:10px">${balKeys.map(tile).join('')}</div>
+    ${shown.length > 1 ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:var(--space-base)">
+      <div style="display:flex;gap:10px;font-size:11px;color:var(--faint)"><span style="flex:1">錢包</span><span style="min-width:90px;text-align:right">銀行</span><span style="min-width:90px;text-align:right">現金</span></div>
+      ${shown.map(walletRow).join('')}</div>` : ''}
+    <div style="display:flex;gap:10px;font-size:var(--text-base);color:var(--muted2);margin:var(--space-emphasis) 0 var(--space-2xs)">
+      <span style="flex:1">本月收支</span><span style="min-width:90px;text-align:right">收入</span><span style="min-width:90px;text-align:right">支出</span>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:9px">${flowKeys.map(flowRow).join('')}</div>`;
+  return wrap;
 }
 
 export function donutCard(stats) {
@@ -93,7 +153,8 @@ async function render(container, mode) {
     grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:18px';
     grid.append(donutCard(data.stats), barsCard(data.trends));
     const lc = lineCard(data.trends); lc.style.gridColumn = '1 / -1';
-    grid.append(lc);
+    const loc = locationCard(data.stats, data.summary); loc.style.gridColumn = '1 / -1';
+    grid.append(lc, loc);
     page.appendChild(grid);
     container.innerHTML = ''; container.appendChild(page);
   } else {
@@ -102,7 +163,7 @@ async function render(container, mode) {
     const scroll = document.createElement('div');
     scroll.className = 'noscroll';
     scroll.style.cssText = 'flex:1;overflow-y:auto;padding:var(--space-lg) var(--space-xl) 100px;display:flex;flex-direction:column;gap:var(--space-lg)';
-    scroll.append(donutCard(data.stats), barsCard(data.trends), lineCard(data.trends));
+    scroll.append(donutCard(data.stats), locationCard(data.stats, data.summary), barsCard(data.trends), lineCard(data.trends));
     container.appendChild(scroll);
   }
 }

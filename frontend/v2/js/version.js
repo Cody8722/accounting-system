@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.28.1';
-export const RELEASE_NOTE = '明細一個月超過 200 筆時，現在會全部列出';
+export const APP_VERSION = '1.29.0';
+export const RELEASE_NOTE = '統計頁新增「銀行／現金」：看目前各處的餘額，以及這個月收支各從銀行、現金進出多少';
