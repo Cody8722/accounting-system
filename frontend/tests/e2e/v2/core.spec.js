@@ -208,6 +208,40 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.desktop-main')).toContainText('帳戶管理', { timeout: 10000 });
   });
 
+  test('統計頁：銀行／現金卡的餘額與本月收支和後端一致', async ({ page }) => {
+    const token = await authToken(page);
+    const api = (path, options = {}) => fetch(`${BACKEND}${path}`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    });
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const add = await api('/admin/api/accounting/records', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'income', amount: 4321, category: '薪資', date: today, location: 'cash' }),
+    });
+    expect(add.status).toBe(201);
+
+    const month = today.slice(0, 7);
+    const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    const stats = await (await api(`/admin/api/accounting/stats?start_date=${month}-01&end_date=${month}-${lastDay}`)).json();
+    const summary = await (await api('/admin/api/wallets/location-summary')).json();
+    expect(stats.location_stats.income.cash).toBeGreaterThanOrEqual(4321);
+
+    // 記錄是在瀏覽器外寫入的（像別台裝置記帳）：前端的資料版本有 5 秒記憶體去抖，
+    // 概覽剛抓過同一個月的統計，不重新載入可能沿用快取，所以先重新整理
+    await page.reload();
+    await page.waitForSelector('.sidebar', { timeout: 20000 });
+    await page.click('[data-nav="stats"]');
+    const card = page.locator('.desktop-main [data-el="locationCard"]');
+    await expect(card).toContainText('銀行／現金', { timeout: 10000 });
+    const num = async (loc) => Number((await loc.textContent()).replace(/[^0-9.-]/g, ''));
+    expect(await num(card.locator('[data-flow="cash"] [data-el="in"]'))).toBeCloseTo(stats.location_stats.income.cash, 0);
+    expect(await num(card.locator('[data-flow="bank"] [data-el="out"]'))).toBeCloseTo(stats.location_stats.expense.bank, 0);
+    expect(await num(card.locator('[data-loc="cash"] [data-el="bal"]'))).toBeCloseTo(summary.location_totals.cash, 0);
+    expect(await num(card.locator('[data-loc="bank"] [data-el="bal"]'))).toBeCloseTo(summary.location_totals.bank, 0);
+  });
+
   test('概覽還在載入時切到別頁：晚到的概覽不會蓋掉現在的畫面', async ({ page }) => {
     // 把概覽用的統計 API 拖慢 3 秒（設定頁不呼叫它），重新載入後立刻切到「我的」。
     // 舊行為：設定頁先畫好，3 秒後概覽才載入完、又把整個畫面蓋回概覽，但側欄還停在「我的」。

@@ -52,6 +52,28 @@ logger = logging.getLogger(__name__)
 bp = Blueprint("stats", __name__)
 
 
+def _location_stats(query):
+    """本期收入、支出各按銀行／現金拆開；沒有位置的舊資料歸 none。
+    只算 income／expense（轉移、受限資金不是收支）。"""
+    out = {t: {"bank": 0, "cash": 0, "none": 0} for t in ("income", "expense")}
+    pipeline = [
+        {"$match": {**query, "type": {"$in": ["income", "expense"]}}},
+        {
+            "$group": {
+                "_id": {"type": "$type", "location": "$location"},
+                "total": {"$sum": "$amount"},
+            }
+        },
+    ]
+    for row in db.accounting_records_collection.aggregate(pipeline):
+        # 舊資料可能沒有 location 欄位，$group 的 _id 會直接省略該 key
+        loc = row["_id"].get("location")
+        key = loc if loc in ("bank", "cash") else "none"
+        bucket = out[row["_id"]["type"]]
+        bucket[key] = round(bucket[key] + row["total"], 2)
+    return out
+
+
 def _last_months(count, now=None):
     """回傳以 now（預設現在）所在月份結尾的最近 count 個月，舊→新，格式 YYYY-MM。"""
     now = now or datetime.now()
@@ -138,6 +160,7 @@ def get_accounting_stats():
             "total_expense": total_expense,
             "balance": total_income - total_expense,
             "category_stats": category_stats,
+            "location_stats": _location_stats(query),
         }
         _cache_set(ck, result)
         return jsonify(result), 200
