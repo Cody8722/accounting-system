@@ -228,6 +228,10 @@ test.describe('v2 核心流程', () => {
     const summary = await (await api('/admin/api/wallets/location-summary')).json();
     expect(stats.location_stats.income.cash).toBeGreaterThanOrEqual(4321);
 
+    // 記錄是在瀏覽器外寫入的（像別台裝置記帳）：前端的資料版本有 5 秒記憶體去抖，
+    // 概覽剛抓過同一個月的統計，不重新載入可能沿用快取，所以先重新整理
+    await page.reload();
+    await page.waitForSelector('.sidebar', { timeout: 20000 });
     await page.click('[data-nav="stats"]');
     const card = page.locator('.desktop-main [data-el="locationCard"]');
     await expect(card).toContainText('銀行／現金', { timeout: 10000 });
