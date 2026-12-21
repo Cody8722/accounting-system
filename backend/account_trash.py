@@ -91,12 +91,18 @@ def move_to_trash(uid: ObjectId, retention_days: int) -> datetime:
 
 
 def restore_user(uid: ObjectId) -> None:
-    """還原垃圾桶中的帳號。同時作廢還原前簽發的所有 token（避免舊 token 因 deleted_at 清除而復活）。"""
+    """還原垃圾桶中的帳號。同時作廢還原前簽發的所有 token（避免舊 token 因 deleted_at 清除而復活），
+    遷移代碼也一併失效（只有垃圾桶中的帳號能遷移）。"""
     db.users_collection.update_one(
         {"_id": uid},
         {
             "$set": {"password_changed_at": datetime.utcnow()},
-            "$unset": {"deleted_at": "", "purge_at": ""},
+            "$unset": {
+                "deleted_at": "",
+                "purge_at": "",
+                "migration_code_hash": "",
+                "migration_code_created_at": "",
+            },
         },
     )
 

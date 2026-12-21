@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.30.0';
-export const RELEASE_NOTE = '匯出可自訂起訖日期；備份也能只匯出某段日期（只能用「合併」匯入），照片多時可分段備份';
+export const APP_VERSION = '1.31.0';
+export const RELEASE_NOTE = '刪除帳號時會給一組遷移代碼，可在別的帳號「我的 → 帳戶管理」把資料搬過去（照片也一起）';
