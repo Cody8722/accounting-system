@@ -1554,10 +1554,12 @@ GET /admin/api/accounting/comparison?period=week
 **認證**: 需要 JWT Token
 
 **查詢參數** (可選):
-- `start_date`: 開始日期 (YYYY-MM-DD)（`format=json` 時會被忽略，JSON 備份一律匯出全部記錄）
-- `end_date`: 結束日期 (YYYY-MM-DD)（同上）
-- `type`: 記錄類型 (`income` 或 `expense`)（`format=json` 時同樣被忽略）
-- `format`: 匯出格式，`csv`（預設）、`xlsx`、`json`、`zip`；其他值一律視為 `csv`。`zip` 與 `json` 一樣忽略日期／類型篩選
+- `start_date`: 開始日期 (YYYY-MM-DD)；要和 `end_date` 一起給才生效
+- `end_date`: 結束日期 (YYYY-MM-DD)
+- `type`: 記錄類型 (`income` 或 `expense`)（`json`／`zip` 備份忽略）
+- `format`: 匯出格式，`csv`（預設）、`xlsx`、`json`、`zip`；其他值一律視為 `csv`
+
+`json`／`zip` 帶日期範圍時是**部分備份**：記錄只取範圍內，加上配對到範圍外的另一半（`linked_income_id`、`source_transfer_id`、`source_restricted_id` 兩個方向都追），錢包、欠款、定期、預算、分類設定照樣整份；備份多一個 `"range": {"start_date", "end_date"}`，zip 只放這些記錄的照片。備份的日期格式錯或開始晚於結束回 400。部分備份只能用 `mode=merge` 匯入。
 
 **範例請求**:
 ```
@@ -1565,6 +1567,7 @@ GET /admin/api/accounting/export?start_date=2024-02-01&end_date=2024-02-28&type=
 GET /admin/api/accounting/export?format=xlsx
 GET /admin/api/accounting/export?format=json
 GET /admin/api/accounting/export?format=zip
+GET /admin/api/accounting/export?format=zip&start_date=2026-01-01&end_date=2026-03-31
 ```
 
 **回應 (200) — CSV**:
@@ -1619,9 +1622,9 @@ GET /admin/api/accounting/export?format=zip
 
 **功能特點**:
 - CSV/Excel：UTF-8 BOM 支援 Excel 正確顯示中文；`type` 欄位轉為中文顯示（含 `transfer`「轉帳」、`restricted`「受限資金」）
-- JSON 備份：一律匯出全部資料（不套用日期／類型篩選）；記錄、錢包、預算、定期、欠款都是資料庫原本的完整文件（去掉 `user_id`），時間欄位原樣保留；另帶自訂分類 `category_config`。照片檔案不在 JSON 裡（`photos` 只有標記）
+- JSON 備份：預設匯出全部資料（不套用類型篩選；日期範圍見上方「部分備份」）；記錄、錢包、預算、定期、欠款都是資料庫原本的完整文件（去掉 `user_id`），時間欄位原樣保留；另帶自訂分類 `category_config`。照片檔案不在 JSON 裡（`photos` 只有標記）
 - zip 備份（`format=zip`）：`backup.json`（內容同 JSON 備份）＋ `photos/<record_id>/<photo_id>.<ext>`（`record_id` 是備份裡記錄的原始 `_id`）。串流送出，不先在伺服器組好整份檔案；照片用 stored（不再壓縮）。硬碟上找不到的照片不放進 zip
-- 自動生成檔名包含日期範圍（CSV/Excel）或匯出日期（JSON）
+- 自動生成檔名：有日期範圍時包含範圍，否則是匯出日期
 - 速率限制：10 次/小時
 
 ---
@@ -1722,7 +1725,7 @@ GET /admin/api/accounting/export?format=zip
 ```json
 { "error": "格式錯誤：需要包含 records 陣列" }
 ```
-其他 400：JSON 壞掉、`mode` 不是 `merge`／`replace`、舊格式指定 `replace`、2.0 結構錯誤或超過上限。
+其他 400：JSON 壞掉、`mode` 不是 `merge`／`replace`、舊格式或部分備份（有 `range`）指定 `replace`、2.0 結構錯誤或超過上限。
 
 **備註**: 速率限制 5 次/小時。
 

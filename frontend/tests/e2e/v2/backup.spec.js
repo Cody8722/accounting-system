@@ -182,4 +182,45 @@ test.describe('v2 匯入備份', () => {
     expect(JSON.parse(result.text).version).toBe('2.0');
     expect(downloaded).toBe(false);
   });
+
+  let partialText;
+
+  test('自訂日期匯出備份：只含這段日期的記錄，標明是部分備份', async ({ page }) => {
+    const res = await api('/admin/api/accounting/records', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'income', amount: 4444, category: '薪資', date: '2020-01-15', location: 'cash' }),
+    });
+    expect(res.status).toBe(201);
+
+    await page.click('[data-nav="settings"]');
+    await page.click('[data-act="export"]');
+    const sheet = page.locator('.overlay').filter({ hasText: '匯出報表' }).last();
+    await sheet.locator('[data-f="json"]').click();
+    await sheet.locator('[data-r="custom"]').click();
+    await sheet.locator('[data-el="start"]').fill('2020-01-01');
+    await sheet.locator('[data-el="end"]').fill('2020-01-31');
+    await expect(sheet.locator('[data-el="rangeHint"]')).toContainText('只能用「合併」');
+    const download = page.waitForEvent('download');
+    await sheet.locator('[data-el="go"]').click();
+    const chunks = [];
+    for await (const c of await (await download).createReadStream()) chunks.push(c);
+    partialText = Buffer.concat(chunks).toString('utf-8');
+    const data = JSON.parse(partialText);
+    expect(data.range).toEqual({ start_date: '2020-01-01', end_date: '2020-01-31' });
+    expect(data.records.map((r) => r.amount)).toEqual([4444]);
+  });
+
+  test('部分備份不能整批還原：提示改用合併，資料不動', async ({ page }) => {
+    expect(partialText).toBeTruthy();
+    const before = await amounts();
+    const sheet = await openImport(page);
+    await sheet.locator('[data-el="file"]').setInputFiles({
+      name: 'partial.json', mimeType: 'application/json', buffer: Buffer.from(partialText, 'utf-8'),
+    });
+    await sheet.locator('[data-m="replace"]').click();
+    await sheet.locator('[data-el="go"]').click();
+    await page.locator('.overlay.center [data-act="ok"]').click();
+    await expect(page.getByText('請改用「合併」')).toBeVisible({ timeout: 15000 });
+    expect(await amounts()).toEqual(before);
+  });
 });
