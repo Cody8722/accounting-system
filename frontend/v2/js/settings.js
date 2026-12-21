@@ -202,31 +202,58 @@ function openExport() {
     <div class="segment" data-el="fmt" style="margin-bottom:var(--space-emphasis)"><button data-f="csv" class="active">CSV</button><button data-f="xlsx">Excel</button><button data-f="json">備份</button><button data-f="zip">備份＋照片</button></div>
     <div data-el="fmtHint" style="font-size:13px;color:var(--muted2);margin:calc(-1 * var(--space-xs)) 0 var(--space-emphasis);line-height:1.5"></div>
     <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">區間</div>
-    <div class="segment" data-el="range" style="margin-bottom:18px"><button data-r="month" class="active">本月</button><button data-r="year">今年</button><button data-r="all">全部</button></div>
+    <div class="segment" data-el="range" style="margin-bottom:var(--space-xs)"><button data-r="month" class="active">本月</button><button data-r="year">今年</button><button data-r="all">全部</button><button data-r="custom">自訂</button></div>
+    <div data-el="custom" style="display:none;gap:var(--space-xs);align-items:center;margin-bottom:var(--space-xs)">
+      <input data-el="start" type="date" class="field" style="flex:1;min-width:0" aria-label="開始日期">
+      <span style="color:var(--muted2)">～</span>
+      <input data-el="end" type="date" class="field" style="flex:1;min-width:0" aria-label="結束日期">
+    </div>
+    <div data-el="rangeHint" style="font-size:13px;color:var(--muted2);margin-bottom:18px;line-height:1.5"></div>
     <button class="btn-primary" data-el="go" style="width:100%"><i class="ti ti-download"></i> 下載</button>`);
   let fmt = 'csv', range = 'month';
   const FMT_HINTS = {
-    json: '完整備份（.json），不含照片；可在「匯入備份」還原。區間不適用，一律全部。',
-    zip: '完整備份加上所有照片（.zip），檔案可能很大。區間不適用，一律全部。',
+    json: '備份（.json），不含照片；可在「匯入備份」還原。',
+    zip: '備份加上照片（.zip），檔案可能很大；照片多時可分段匯出。',
+  };
+  const isBackup = () => fmt === 'json' || fmt === 'zip';
+  const renderRange = () => {
+    ov.querySelectorAll('[data-r]').forEach((x) => x.classList.toggle('active', x.dataset.r === range));
+    ov.querySelector('[data-el="custom"]').style.display = range === 'custom' ? 'flex' : 'none';
+    ov.querySelector('[data-el="rangeHint"]').textContent = isBackup() && range !== 'all'
+      ? '只含這段日期的記錄（配對的轉帳、解鎖另一半會一起帶），錢包、欠款、定期、預算照樣全帶；這種部分備份只能用「合併」匯入。'
+      : '';
   };
   const renderFmt = () => {
     ov.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('active', x.dataset.f === fmt));
     ov.querySelector('[data-el="fmtHint"]').textContent = FMT_HINTS[fmt] || '';
+    renderRange();
   };
   renderFmt();
-  ov.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { fmt = b.dataset.f; renderFmt(); });
-  ov.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = b.dataset.r; ov.querySelectorAll('[data-r]').forEach((x) => x.classList.toggle('active', x === b)); });
+  // 備份預設整份；要分段再自己選區間
+  ov.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => {
+    const wasBackup = isBackup();
+    fmt = b.dataset.f;
+    if (isBackup() && !wasBackup) range = 'all';
+    renderFmt();
+  });
+  ov.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = b.dataset.r; renderRange(); });
+  const selectedRange = () => {
+    if (range === 'all') return null;
+    if (range === 'month') return monthRange();
+    if (range === 'year') { const y = new Date().getFullYear(); return { start: `${y}-01-01`, end: `${y}-12-31` }; }
+    const start = ov.querySelector('[data-el="start"]').value;
+    const end = ov.querySelector('[data-el="end"]').value;
+    if (!start || !end) throw new Error('請選開始與結束日期');
+    if (start > end) throw new Error('開始日期不能晚於結束日期');
+    return { start, end };
+  };
   ov.querySelector('[data-el="go"]').onclick = async () => {
     let qs = `format=${fmt}`;
-    const isBackup = fmt === 'json' || fmt === 'zip';
-    if (!isBackup && range !== 'all') {
-      const now = new Date();
-      if (range === 'month') { const { start, end } = monthRange(); qs += `&start_date=${start}&end_date=${end}`; }
-      else { qs += `&start_date=${now.getFullYear()}-01-01&end_date=${now.getFullYear()}-12-31`; }
-    }
     try {
+      const sel = selectedRange();
+      if (sel) qs += `&start_date=${sel.start}&end_date=${sel.end}`;
       const res = await apiCall(`/admin/api/accounting/export?${qs}`);
-      if (!res.ok) throw new Error('匯出失敗');
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '匯出失敗');
       // 瀏覽器：直接下載；APK：WebView 不處理下載，改存到 app 內再開原生分享
       const result = await saveResponse(res, `記帳_${monthStr()}.${fmt === 'xlsx' ? 'xlsx' : fmt}`);
       if (result === 'downloaded') showToast('已開始下載', 'success');
@@ -272,7 +299,7 @@ function openImport() {
     <div data-el="result" style="margin-top:var(--space-lg)"></div>`);
   const HINTS = {
     merge: '把備份加進目前的資料；已經有的不會重複加入。',
-    replace: '<span style="color:var(--expense)">先刪除目前所有記錄、錢包、預算、定期、欠款，再換成備份的內容。</span>舊格式備份不能用這個方式。',
+    replace: '<span style="color:var(--expense)">先刪除目前所有記錄、錢包、預算、定期、欠款，再換成備份的內容。</span>舊格式備份、只含部分日期的備份不能用這個方式。',
   };
   let mode = 'merge';
   const renderMode = () => {
