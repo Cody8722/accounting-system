@@ -10,7 +10,8 @@
  */
 
 import { apiCall, apiJson, setAuthToken, setUserData, removeAuthToken, getAuthToken, getUserData, resetAuthGuard } from './api.js';
-import { showToast, showConfirm } from './utils.js';
+import { showToast } from './utils.js';
+import { fillCodeBox, showMigrationCode, chooseTrashAction, requestMigrationCode } from './migration.js';
 import { isOnline, clearOfflineData } from './offline.js';
 import { tokenLocallyValid } from './jwt.js';
 
@@ -55,6 +56,7 @@ export async function logout() {
 }
 
 const NOTICE_KEY = 'authNotice';
+const MIG_CODE_KEY = 'authMigrationCode';
 
 /**
  * 自助刪除帳號：POST /api/user/delete-account {password, retention_days}
@@ -73,7 +75,11 @@ export async function deleteAccount(password, retentionDays) {
     sessionStorage.setItem(NOTICE_KEY, retentionDays === 0
       ? '帳號已永久刪除'
       : `帳號已刪除，${data.purge_at ? data.purge_at.slice(0, 10) : '保留期'} 前用原本的 Email 和密碼登入即可還原`);
-  } catch { /* 無痕模式等：少一則提示而已 */ }
+    // 遷移代碼只顯示一次：帶過重新載入，登入畫面一讀到就從 sessionStorage 刪掉
+    if (data.migration_code) {
+      sessionStorage.setItem(MIG_CODE_KEY, JSON.stringify({ code: data.migration_code, purgeAt: data.purge_at }));
+    }
+  } catch { /* 無痕模式等：少一則提示而已（代碼之後可用 Email＋密碼重新產生） */ }
   removeAuthToken();
   await clearOfflineData();
   location.reload();
@@ -163,6 +169,7 @@ export function renderAuth(container, onSuccess) {
         <div style="width:52px;height:52px;border-radius:15px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;margin:0 auto var(--space-emphasis)"><i class="ti ti-wallet" style="font-size:var(--text-3xl)"></i></div>
         <div class="auth-title" data-el="title">歡迎回來</div>
         <div class="auth-sub" data-el="sub">登入以繼續記帳</div>
+        <div data-el="migCode" style="display:none;text-align:left;margin-bottom:var(--space-emphasis)"></div>
         <form data-el="form">
           <input class="auth-field" data-el="name" type="text" placeholder="顯示名稱" autocomplete="name" style="display:none">
           <input class="auth-field" data-el="email" type="email" placeholder="Email" autocomplete="email" required>
@@ -228,8 +235,13 @@ export function renderAuth(container, onSuccess) {
       if (res.status === 403 && data.code === 'account_in_trash') {
         // 自助刪除後的保留期：密碼已驗證過，問要不要還原
         const until = data.purge_at ? data.purge_at.slice(0, 10) : '';
-        const yes = await showConfirm(`這個帳號已刪除${until ? `，將於 ${until} 永久清除` : ''}。要還原它嗎？`, { confirmText: '還原帳號', cancelText: '不用了', danger: false });
-        if (!yes) return;
+        const action = await chooseTrashAction(until);
+        if (action === 'code') {
+          const issued = await requestMigrationCode(email, password);
+          await showMigrationCode(issued.migration_code, { purgeAt: issued.purge_at });
+          return;
+        }
+        if (action !== 'restore') return;
         data = await restoreAccount(email, password);
         showToast('帳號已還原', 'success');
       } else if (!res.ok) {
@@ -251,6 +263,12 @@ export function renderAuth(container, onSuccess) {
   try {
     notice = sessionStorage.getItem(NOTICE_KEY);
     if (notice) sessionStorage.removeItem(NOTICE_KEY);
+    const mig = JSON.parse(sessionStorage.getItem(MIG_CODE_KEY) || 'null');
+    sessionStorage.removeItem(MIG_CODE_KEY);
+    if (mig && mig.code) {
+      fillCodeBox(q('migCode'), mig.code, mig.purgeAt);
+      q('migCode').style.display = '';
+    }
   } catch { /* 無痕模式等：略過 */ }
   setMode('login');
 

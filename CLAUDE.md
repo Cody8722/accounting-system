@@ -49,12 +49,13 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
 - **`extensions.py`**：共用工具：`require_auth` JWT 驗證 decorator、Flask-Limiter 實例、輸入驗證函式（`validate_amount`、`validate_category` 等）
 - **`db.py`**：MongoDB 連線初始化，暴露各 collection 物件
 - **`account_trash.py`**：帳號垃圾桶——自助刪除後進垃圾桶（`users.deleted_at`／`purge_at`）、還原、Email 接管、永久清除（`purge_user`）；到期清除由後端啟動時開的背景執行緒自動跑（`start_auto_purge`，每 6 小時，`TESTING=true` 不啟動），不需外部排程；手動用 CLI `manage_trash.py`（`list`／`purge-expired [--yes]`）。垃圾桶帳號的 token 由 `extensions._token_still_valid` 立即作廢
+- **`migration.py`**：遷移代碼——垃圾桶帳號的代碼產生（只存 SHA-256）、重新產生、兌換（用 `backup.py` 把來源資料合併進目標帳號，照片從硬碟複製；單次有效，還原帳號即失效）
 - **`backup.py`**：完整備份（格式 2.0）的組出與還原——白名單清理欄位、新舊 ID 對照改寫關聯、合併判重（`_id`／`source_id`）、整批還原前先驗證整份檔案
 - **`backup_zip.py`**：含照片的 zip 備份——串流組 zip 送出（`backup.json`＋`photos/<record_id>/<檔名>`）、讀上傳的 zip 並驗證條目與照片簽章；只有匯入 zip 這條路放寬上傳上限（512MB，`MAX_ZIP_BYTES`，nginx 一起調）
 - **`invites.py`**：邀請制註冊——`REGISTRATION_MODE` 判斷與一次性邀請碼（建立／原子消耗／還回）；管理用 CLI 是 `manage_invites.py`（`create`／`list`／`revoke`）
 - **`routes/`**：各功能 Blueprint
   - `auth.py` — 登入、註冊（含邀請制／關閉註冊與 `registration-config`）、驗證、忘記/重設密碼、密碼強度檢查
-  - `user.py` — 個人資料、修改密碼、自助刪除帳號（`delete-account`）
+  - `user.py` — 個人資料、修改密碼、自助刪除帳號（`delete-account`，回傳遷移代碼）、用遷移代碼搬入資料（`migrate-in`）
   - `categories.py` — 使用者自訂分類（`users.category_config`；改名／合併會連同記錄、定期項目、預算一起改）
   - `records.py` — 記帳記錄 CRUD（可帶 `occurred_at`／`tz_offset_min`、地點座標 `geo`）、內部轉移（`transfer`）、受限資金解鎖（`unlock`）、輕量更新檢查（`data-version`）
   - `stats.py` — 統計、趨勢、期間比較、整合概覽
@@ -89,6 +90,7 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
 - **照片 / 地點**：`photos.js`（上傳前壓縮、上傳/刪除、需認證照片 blob URL）、`exif.js`（壓縮前解析 JPEG EXIF：拍攝時間、相機、座標；不用套件）、`geo.js`（「記帳時記錄位置」開關與取定位，座標存 `records.geo`）、`invoice.js`（電子發票 QR 掃描；入口已由 `add.js` 的 `INVOICE_ENTRY_ENABLED` 隱藏，程式保留）
 - **離線 / 同步 / 版本**：`offline.js`（IndexedDB 讀取快取 + 線上/離線偵測 + 離線寫入 outbox）、`sync.js`（回連後 outbox FIFO 同步，含照片 FormData 同步）、`version.js`（`APP_VERSION`/更新說明，供「已更新」Toast 與 data-version 閘門比對）
 - **自訂分類**：`categories.js`（載入／本機快取／套用／儲存；啟動時先同步套用快取、再向後端確認）、`category-editor.js`（「我的 → 分類設定」編輯畫面，用到才動態載入）。`config.js` 的 `CATEGORY_TREE`／`QUICK_LEAVES` 是被各模組直接 import 的物件，`applyCategoryConfig()` 只「原地」換內容、不換物件
+- **遷移代碼**：`migration.js`（刪除帳號後的代碼方塊、垃圾桶登入時重新產生；兌換畫面在 `settings.js` 的「帳戶管理」）
 - **欠款**：`debts.js`（我欠別人／別人欠我：清單、新增、還款收款記到指定錢包與位置；待還金額在手機帳本餘額條另列「可用」扣除；入口「我的 → 欠款」與餘額條「待還／待收」）
 - **套殼 APK**：`native.js`（偵測是否在 Capacitor 殼裡；匯出檔在 APK 內改存到 app 快取再開原生分享，瀏覽器照舊下載）。殼本身在根目錄 `mobile/`（載入 NAS 網頁的 Capacitor Android 專案，見 `docs/ANDROID_APK.md`）
 - **其他**：`settings.js`（帳戶管理、分類設定入口、定期項目、欠款入口、資料同步、匯出、匯入備份（合併／整批還原）、照片瀏覽入口、記帳時記錄位置開關）
@@ -105,7 +107,7 @@ PWA 相關：`frontend/v2/service-worker.js`（快取策略、版本號控制）
 
 - **後端單元測試**：`backend/tests/`（pytest），使用 `conftest.py` 共享 fixtures，測試時設定 `TESTING=true` 環境變數
 - **前端單元測試**：`frontend/tests/unit/`（Node 內建 `node --test`，非 Jest），測試檔案：`config.test.js`、`exif.test.js`、`invoice.test.js`、`jwt.test.js`、`native.test.js`、`sync.test.js`、`timestamp.test.js`、`utils.test.js`（測試用 JPEG 由 `frontend/tests/fixtures/exifJpeg.js` 組）
-- **E2E 測試**：`frontend/tests/e2e/v2/`（Playwright），測試檔案：`account-deletion.spec.js`、`auth.spec.js`、`backup.spec.js`、`categories.spec.js`、`core.spec.js`、`dataVersion.spec.js`、`debts.spec.js`、`geo.spec.js`、`offline.spec.js`；同一 spec 內串行執行（避免 MongoDB 帳號資料競爭）
+- **E2E 測試**：`frontend/tests/e2e/v2/`（Playwright），測試檔案：`account-deletion.spec.js`、`auth.spec.js`、`backup.spec.js`、`categories.spec.js`、`core.spec.js`、`dataVersion.spec.js`、`debts.spec.js`、`geo.spec.js`、`migration.spec.js`、`offline.spec.js`；同一 spec 內串行執行（避免 MongoDB 帳號資料競爭）
 
 ---
 

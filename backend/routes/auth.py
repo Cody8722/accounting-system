@@ -7,6 +7,7 @@ GET  /api/auth/registration-config 註冊模式（open / invite / closed），�
 POST /api/auth/register           用戶註冊（invite 模式需帶 invite_code）
 POST /api/auth/login              用戶登入（垃圾桶中的帳號回 403 account_in_trash）
 POST /api/auth/restore-account    還原垃圾桶中的帳號（Email＋密碼），成功回傳新 token
+POST /api/auth/migration-code     垃圾桶帳號重新產生遷移代碼（Email＋密碼），舊的失效
 GET  /api/auth/verify             驗證 token
 POST /api/auth/logout             登出
 POST /api/auth/forgot-password    寄送密碼重設信
@@ -19,6 +20,7 @@ import os
 from datetime import datetime, timedelta
 
 import account_trash
+import migration
 import auth
 import db
 import invites
@@ -403,6 +405,57 @@ def restore_account():
     except Exception as e:
         logger.error(f"還原帳號失敗: {e}")
         return jsonify({"error": "還原失敗，請稍後再試"}), 500
+
+
+@bp.route("/api/auth/migration-code", methods=["POST"])
+@limiter.limit("10 per hour")
+def reissue_migration_code():
+    """垃圾桶帳號重新產生遷移代碼（Email＋密碼），舊代碼立即失效；新代碼只顯示這一次。
+    Email 被新註冊接管的帳號查不到，只能用原本拿到的代碼。"""
+    if db.users_collection is None:
+        return jsonify({"error": "資料庫未連線"}), 500
+
+    try:
+        data = request.get_json(silent=True)
+        if not data:
+            return jsonify({"error": "無效的請求資料"}), 400
+
+        email = str(data.get("email", "")).strip().lower()
+        password = data.get("password", "")
+        if not email or not password:
+            return jsonify({"error": "Email 和密碼不能為空"}), 400
+
+        client_ip = get_client_ip()
+        if _is_locked_out(email, client_ip):
+            return jsonify({"error": "登入失敗次數過多，請 15 分鐘後再試"}), 429
+
+        user = db.users_collection.find_one(
+            {"email": email, "deleted_at": {"$exists": True}}
+        )
+        if not user or not auth.verify_password(password, user["password_hash"]):
+            _record_login_failure(email, client_ip)
+            return jsonify({"error": "Email 或密碼錯誤"}), 401
+
+        purge_at = user.get("purge_at")
+        if purge_at and purge_at <= datetime.now():
+            return jsonify({"error": "保留期已滿，此帳號即將永久刪除"}), 410
+
+        _clear_login_failures(email, client_ip)
+        code = migration.issue_code(user["_id"])
+        logger.info(f"重新產生遷移代碼: {email}")
+        return (
+            jsonify(
+                {
+                    "migration_code": code,
+                    "purge_at": purge_at.isoformat() if purge_at else None,
+                }
+            ),
+            200,
+        )
+
+    except Exception as e:
+        logger.error(f"產生遷移代碼失敗: {e}")
+        return jsonify({"error": "產生代碼失敗，請稍後再試"}), 500
 
 
 @bp.route("/api/auth/verify", methods=["GET"])

@@ -52,7 +52,8 @@ async function openAccount() {
       <input data-el="newpw" type="password" class="field" style="margin-bottom:var(--space-base)" placeholder="新密碼">
       <button class="btn-primary" data-el="chpw" style="width:100%;background:var(--fill);color:var(--text);box-shadow:none">更新密碼</button>
     </div>
-    <button class="btn-primary" data-el="logout" style="width:100%;margin-top:var(--space-lg);background:var(--expense-soft);color:var(--expense);box-shadow:none"><i class="ti ti-logout"></i> 登出</button>
+    <button class="btn-primary" data-el="migrateIn" type="button" style="width:100%;margin-top:var(--space-lg);background:var(--fill);color:var(--text);box-shadow:none"><i class="ti ti-transfer-in"></i> 用遷移代碼搬入資料</button>
+    <button class="btn-primary" data-el="logout" style="width:100%;margin-top:var(--space-base);background:var(--expense-soft);color:var(--expense);box-shadow:none"><i class="ti ti-logout"></i> 登出</button>
     <button class="btn-primary" data-el="delAccount" type="button" style="width:100%;margin-top:var(--space-base);background:var(--expense);color:#fff;box-shadow:none"><i class="ti ti-trash"></i> 刪除帳號</button>`;
   ov.querySelector('[data-el="saveName"]').onclick = async () => {
     try { await apiJson('/api/user/profile', { method: 'PUT', body: JSON.stringify({ name: ov.querySelector('[data-el="name"]').value.trim() }) }); showToast('已更新名稱', 'success'); } catch (e) { showToast(e.message, 'error'); }
@@ -65,6 +66,36 @@ async function openAccount() {
   };
   ov.querySelector('[data-el="logout"]').onclick = async () => { if (await showConfirm('確定要登出？')) logout(); };
   ov.querySelector('[data-el="delAccount"]').onclick = () => { ov.remove(); openDeleteAccount(); };
+  ov.querySelector('[data-el="migrateIn"]').onclick = () => { ov.remove(); openMigrateIn(); };
+}
+
+/** 用遷移代碼把另一個（已刪除）帳號的資料合併進目前帳號；照片一起搬。代碼只能用一次。 */
+function openMigrateIn() {
+  const ov = sheet('用遷移代碼搬入資料', `
+    <div style="font-size:var(--text-base);color:var(--text2);line-height:1.6;margin-bottom:var(--space-lg)">
+      輸入舊帳號刪除時拿到的遷移代碼，舊帳號的記錄、錢包、預算、定期、欠款和照片會加進這個帳號；目前的資料保留不動。代碼只能用一次。
+    </div>
+    <input data-el="code" type="text" class="field mono" style="margin-bottom:var(--space-lg);text-transform:uppercase" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <button class="btn-primary" data-el="go" style="width:100%"><i class="ti ti-transfer-in"></i> 搬入</button>
+    <div data-el="result" style="margin-top:var(--space-lg)"></div>`);
+  const btn = ov.querySelector('[data-el="go"]');
+  btn.onclick = async () => {
+    const code = ov.querySelector('[data-el="code"]').value.trim();
+    if (!code) { showToast('請輸入遷移代碼', 'warning'); return; }
+    if (!isOnline()) { showToast('搬入資料需要連線，請連上網路後再試', 'warning'); return; }
+    btn.disabled = true;
+    try {
+      const res = await apiCall('/api/user/migrate-in', { method: 'POST', body: JSON.stringify({ code }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '搬入失敗');
+      ov.querySelector('[data-el="result"]').innerHTML = importSummaryHtml(data);
+      showToast('資料已搬入', 'success');
+      emit('records:changed');
+    } catch (e) {
+      btn.disabled = false;
+      showToast(e.message, 'error');
+    }
+  };
 }
 
 // 保留期選項：天數 0 = 立即永久刪除（後端 RETENTION_CHOICES 同步）
@@ -79,6 +110,7 @@ function openDeleteAccount() {
   const ov = sheet('刪除帳號', `
     <div style="font-size:var(--text-base);color:var(--text2);line-height:1.6;margin-bottom:var(--space-lg)">
       刪除後會先進「垃圾桶」：保留期內用原本的 Email 和密碼登入就能還原，期滿後所有記錄、預算、錢包、照片都會永久清除。
+      <br>刪除後會給一組遷移代碼，可以把資料搬到別的帳號。
       <br>要留份備份，請先到「匯出報表」下載。
     </div>
     <div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-lg)">

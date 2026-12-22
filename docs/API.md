@@ -223,15 +223,21 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 
 **回應 (200)**:
 ```json
-{ "message": "帳號已刪除", "purge_at": "2026-12-16T19:08:19.661877" }
+{ "message": "帳號已刪除", "purge_at": "2026-12-16T19:08:19.661877", "migration_code": "ABCD-EFGH-JKMN-PQRS-TUVW" }
 ```
-立即永久刪除時 `purge_at` 為 `null`。密碼錯誤回 **400**（不是 401，避免前端誤判為登入過期而登出）。
+立即永久刪除時 `purge_at` 為 `null`、沒有 `migration_code`。`migration_code`（遷移代碼）只回這一次，資料庫只存雜湊；用法見下方「遷移代碼」。密碼錯誤回 **400**（不是 401，避免前端誤判為登入過期而登出）。
 
 **垃圾桶期間的行為**
 - 用原帳密 `POST /api/auth/login` → **403** `{"code": "account_in_trash", "purge_at": "..."}`（密碼錯誤仍是一般的 401，不洩漏狀態）
 - `POST /api/auth/restore-account` `{"email","password"}` → 200 `{token, user}`（等同登入；還原前簽發的舊 token 不會復活）；保留期已滿回 410
 - 忘記／重設密碼流程不處理垃圾桶帳號
-- 有人用同一個 Email 重新註冊：註冊成功並接管該 Email，原垃圾桶帳號資料與保留期不動，但失去 Email（改存 `original_email`），之後無法再用 Email 還原
+- 有人用同一個 Email 重新註冊：註冊成功並接管該 Email，原垃圾桶帳號資料與保留期不動，但失去 Email（改存 `original_email`），之後無法再用 Email 還原，也不能重新產生遷移代碼（原本拿到的代碼仍可用）
+
+**遷移代碼**（把垃圾桶帳號的資料搬到另一個帳號）
+- 格式 `XXXX-XXXX-XXXX-XXXX-XXXX`（20 碼，不含 0/O/1/I/L）；兌換時大小寫、空白、連字號不拘
+- `POST /api/auth/migration-code` `{"email","password"}`（不需 token）→ 200 `{"migration_code", "purge_at"}`：重新產生，舊代碼立即失效。只限垃圾桶中的帳號（未刪除或 Email 已被接管回 401，同登入失敗計數）；保留期已滿回 410。限速 10 次/小時
+- `POST /api/user/migrate-in` `{"code"}`（需 token）→ 200，回應同匯入備份（`imported`、`duplicates`、`invalid`、`details` 含照片）：伺服器端用備份還原邏輯把來源資料**合併**進目前帳號，照片從硬碟複製。代碼無效、已用過、來源已還原或保留期已滿一律 **400** `遷移代碼無效、已使用或已過期`。限速 5 次/小時
+- 代碼單次有效；兌換後來源帳號標 `migrated_to`／`migrated_at`，資料不動、保留期照舊，原主人仍可用密碼還原（還原會讓代碼失效）
 
 ---
 
