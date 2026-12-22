@@ -54,6 +54,8 @@ RECORD_REFS = (
     "debt_id",
 )
 RECURRING_REFS = ("wallet_id",)
+# 記錄之間的配對（解鎖、自動提領）：部分備份要把另一半一起帶上
+PAIR_REFS = ("linked_income_id", "source_transfer_id", "source_restricted_id")
 
 _MONTH_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _PHOTO_ID_RE = re.compile(r"^[0-9a-f]{24}$")
@@ -87,17 +89,61 @@ def _user_filter(user_oid: ObjectId) -> dict:
 # ── 匯出 ─────────────────────────────────────────────────────
 
 
-def build_backup(user_oid: ObjectId, now: Optional[datetime] = None) -> dict:
-    """組出這個帳號的完整備份（尚未序列化；ObjectId、datetime 交給 json_util）。"""
+def _linked_records(user_oid: ObjectId, start: str, end: str) -> List[dict]:
+    """日期範圍內的記錄，加上配對到範圍外的另一半（往外指、被指到的都算，直到補齊）。"""
+    coll = db.accounting_records_collection
+    owner = _user_filter(user_oid)
+    found = {
+        d["_id"]: d for d in coll.find({**owner, "date": {"$gte": start, "$lte": end}})
+    }
+    frontier = list(found.values())
+    while frontier:
+        new_ids = list({d["_id"] for d in frontier})
+        refs = list(
+            {
+                d[key]
+                for d in frontier
+                for key in PAIR_REFS
+                if d.get(key) is not None and d[key] not in found
+            }
+        )
+        queries = [{"_id": {"$in": chunk}} for chunk in _chunks(refs)]
+        queries += [
+            {key: {"$in": chunk}} for key in PAIR_REFS for chunk in _chunks(new_ids)
+        ]
+        frontier = []
+        for query in queries:
+            for doc in coll.find({**owner, **query}):
+                if doc["_id"] not in found:
+                    found[doc["_id"]] = doc
+                    frontier.append(doc)
+    return sorted(found.values(), key=lambda d: d["_id"])
+
+
+def build_backup(
+    user_oid: ObjectId,
+    now: Optional[datetime] = None,
+    date_range: Optional[Tuple[str, str]] = None,
+) -> dict:
+    """組出這個帳號的備份（尚未序列化；ObjectId、datetime 交給 json_util）。
+
+    給 date_range（起、迄日 YYYY-MM-DD）時是部分備份：記錄只取範圍內加上配對的
+    另一半，其他集合照樣整份；另記 `range`，還原時據此禁止整批還原。"""
     now = now or datetime.now()
     data: Dict[str, Any] = {
         "version": BACKUP_VERSION,
         "exported_at": now.strftime("%Y-%m-%dT%H:%M:%S"),
         "account_id": str(user_oid),
     }
+    if date_range is not None:
+        data["range"] = {"start_date": date_range[0], "end_date": date_range[1]}
     for name, coll in _collections().items():
+        if name == "records" and date_range is not None:
+            cursor = _linked_records(user_oid, *date_range)
+        else:
+            cursor = coll.find(_user_filter(user_oid)).sort("_id", 1)
         docs = []
-        for doc in coll.find(_user_filter(user_oid)).sort("_id", 1):
+        for doc in cursor:
             doc.pop("user_id", None)
             docs.append(doc)
         data[name] = docs
@@ -231,6 +277,13 @@ def clean_record(src: Any) -> Optional[dict]:
     for flag in ("auto_generated", "debt_deleted"):
         if isinstance(src.get(flag), bool):
             out[flag] = src[flag]
+    # 欠款產生的記錄是開帳還是還款、哪位成員（2c 刪改連動欠款用）
+    if src.get("debt_role") in ("open", "repayment"):
+        out["debt_role"] = src["debt_role"]
+    member_idx = src.get("debt_member_idx")
+    if isinstance(member_idx, int) and not isinstance(member_idx, bool):
+        if member_idx >= 0:
+            out["debt_member_idx"] = member_idx
     if "photos" in src:
         out["photos"] = _clean_photos(src["photos"])
     return out
@@ -265,9 +318,15 @@ def _clean_repayments(raw: Any) -> List[dict]:
         ok_amount, amount = validate_amount(r.get("amount"))
         ok_date, _ = validate_date(r.get("date"))
         if ok_amount and ok_date:
-            out.append(
-                {"amount": amount, "date": r["date"], "note": _text(r.get("note"), 100)}
-            )
+            entry = {
+                "amount": amount,
+                "date": r["date"],
+                "note": _text(r.get("note"), 100),
+            }
+            # 對應的記帳記錄（2c）；還原時跟其他關聯一樣依新舊 ID 改寫
+            if "record_id" in r:
+                entry["record_id"] = _oid(r["record_id"])
+            out.append(entry)
     return out
 
 
@@ -499,6 +558,10 @@ def restore_backup(
     {imported（從 zip 寫入）, kept（硬碟上原本就在）, missing（找不到檔案，標記拿掉）}。"""
     if mode not in MODES:
         raise BackupError("匯入模式必須是 merge 或 replace")
+    if mode == "replace" and data.get("range") is not None:
+        raise BackupError(
+            "這份是只含部分日期的備份，整批還原會清掉範圍外的資料；請改用「合併」"
+        )
     parsed = _parse(data, max_records)
     colls = _collections()
     same_account = data.get("account_id") == str(user_oid)
@@ -580,6 +643,15 @@ def restore_backup(
             for key in REFS.get(name, ()):
                 if out.get(key) is not None:
                     out[key] = resolve(out[key])
+            if name == "debts":
+                out["repayments"] = [
+                    (
+                        {**r, "record_id": resolve(r["record_id"])}
+                        if r.get("record_id") is not None
+                        else r
+                    )
+                    for r in out["repayments"]
+                ]
             if name == "wallets" and out["is_default"]:
                 out["is_default"] = not has_default
                 has_default = True

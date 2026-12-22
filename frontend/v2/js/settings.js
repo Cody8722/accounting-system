@@ -52,7 +52,8 @@ async function openAccount() {
       <input data-el="newpw" type="password" class="field" style="margin-bottom:var(--space-base)" placeholder="新密碼">
       <button class="btn-primary" data-el="chpw" style="width:100%;background:var(--fill);color:var(--text);box-shadow:none">更新密碼</button>
     </div>
-    <button class="btn-primary" data-el="logout" style="width:100%;margin-top:var(--space-lg);background:var(--expense-soft);color:var(--expense);box-shadow:none"><i class="ti ti-logout"></i> 登出</button>
+    <button class="btn-primary" data-el="migrateIn" type="button" style="width:100%;margin-top:var(--space-lg);background:var(--fill);color:var(--text);box-shadow:none"><i class="ti ti-transfer-in"></i> 用遷移代碼搬入資料</button>
+    <button class="btn-primary" data-el="logout" style="width:100%;margin-top:var(--space-base);background:var(--expense-soft);color:var(--expense);box-shadow:none"><i class="ti ti-logout"></i> 登出</button>
     <button class="btn-primary" data-el="delAccount" type="button" style="width:100%;margin-top:var(--space-base);background:var(--expense);color:#fff;box-shadow:none"><i class="ti ti-trash"></i> 刪除帳號</button>`;
   ov.querySelector('[data-el="saveName"]').onclick = async () => {
     try { await apiJson('/api/user/profile', { method: 'PUT', body: JSON.stringify({ name: ov.querySelector('[data-el="name"]').value.trim() }) }); showToast('已更新名稱', 'success'); } catch (e) { showToast(e.message, 'error'); }
@@ -65,6 +66,36 @@ async function openAccount() {
   };
   ov.querySelector('[data-el="logout"]').onclick = async () => { if (await showConfirm('確定要登出？')) logout(); };
   ov.querySelector('[data-el="delAccount"]').onclick = () => { ov.remove(); openDeleteAccount(); };
+  ov.querySelector('[data-el="migrateIn"]').onclick = () => { ov.remove(); openMigrateIn(); };
+}
+
+/** 用遷移代碼把另一個（已刪除）帳號的資料合併進目前帳號；照片一起搬。代碼只能用一次。 */
+function openMigrateIn() {
+  const ov = sheet('用遷移代碼搬入資料', `
+    <div style="font-size:var(--text-base);color:var(--text2);line-height:1.6;margin-bottom:var(--space-lg)">
+      輸入舊帳號刪除時拿到的遷移代碼，舊帳號的記錄、錢包、預算、定期、欠款和照片會加進這個帳號；目前的資料保留不動。代碼只能用一次。
+    </div>
+    <input data-el="code" type="text" class="field mono" style="margin-bottom:var(--space-lg);text-transform:uppercase" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <button class="btn-primary" data-el="go" style="width:100%"><i class="ti ti-transfer-in"></i> 搬入</button>
+    <div data-el="result" style="margin-top:var(--space-lg)"></div>`);
+  const btn = ov.querySelector('[data-el="go"]');
+  btn.onclick = async () => {
+    const code = ov.querySelector('[data-el="code"]').value.trim();
+    if (!code) { showToast('請輸入遷移代碼', 'warning'); return; }
+    if (!isOnline()) { showToast('搬入資料需要連線，請連上網路後再試', 'warning'); return; }
+    btn.disabled = true;
+    try {
+      const res = await apiCall('/api/user/migrate-in', { method: 'POST', body: JSON.stringify({ code }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '搬入失敗');
+      ov.querySelector('[data-el="result"]').innerHTML = importSummaryHtml(data);
+      showToast('資料已搬入', 'success');
+      emit('records:changed');
+    } catch (e) {
+      btn.disabled = false;
+      showToast(e.message, 'error');
+    }
+  };
 }
 
 // 保留期選項：天數 0 = 立即永久刪除（後端 RETENTION_CHOICES 同步）
@@ -79,6 +110,7 @@ function openDeleteAccount() {
   const ov = sheet('刪除帳號', `
     <div style="font-size:var(--text-base);color:var(--text2);line-height:1.6;margin-bottom:var(--space-lg)">
       刪除後會先進「垃圾桶」：保留期內用原本的 Email 和密碼登入就能還原，期滿後所有記錄、預算、錢包、照片都會永久清除。
+      <br>刪除後會給一組遷移代碼，可以把資料搬到別的帳號。
       <br>要留份備份，請先到「匯出報表」下載。
     </div>
     <div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-lg)">
@@ -202,31 +234,58 @@ function openExport() {
     <div class="segment" data-el="fmt" style="margin-bottom:var(--space-emphasis)"><button data-f="csv" class="active">CSV</button><button data-f="xlsx">Excel</button><button data-f="json">備份</button><button data-f="zip">備份＋照片</button></div>
     <div data-el="fmtHint" style="font-size:13px;color:var(--muted2);margin:calc(-1 * var(--space-xs)) 0 var(--space-emphasis);line-height:1.5"></div>
     <div style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-xs)">區間</div>
-    <div class="segment" data-el="range" style="margin-bottom:18px"><button data-r="month" class="active">本月</button><button data-r="year">今年</button><button data-r="all">全部</button></div>
+    <div class="segment" data-el="range" style="margin-bottom:var(--space-xs)"><button data-r="month" class="active">本月</button><button data-r="year">今年</button><button data-r="all">全部</button><button data-r="custom">自訂</button></div>
+    <div data-el="custom" style="display:none;gap:var(--space-xs);align-items:center;margin-bottom:var(--space-xs)">
+      <input data-el="start" type="date" class="field" style="flex:1;min-width:0" aria-label="開始日期">
+      <span style="color:var(--muted2)">～</span>
+      <input data-el="end" type="date" class="field" style="flex:1;min-width:0" aria-label="結束日期">
+    </div>
+    <div data-el="rangeHint" style="font-size:13px;color:var(--muted2);margin-bottom:18px;line-height:1.5"></div>
     <button class="btn-primary" data-el="go" style="width:100%"><i class="ti ti-download"></i> 下載</button>`);
   let fmt = 'csv', range = 'month';
   const FMT_HINTS = {
-    json: '完整備份（.json），不含照片；可在「匯入備份」還原。區間不適用，一律全部。',
-    zip: '完整備份加上所有照片（.zip），檔案可能很大。區間不適用，一律全部。',
+    json: '備份（.json），不含照片；可在「匯入備份」還原。',
+    zip: '備份加上照片（.zip），檔案可能很大；照片多時可分段匯出。',
+  };
+  const isBackup = () => fmt === 'json' || fmt === 'zip';
+  const renderRange = () => {
+    ov.querySelectorAll('[data-r]').forEach((x) => x.classList.toggle('active', x.dataset.r === range));
+    ov.querySelector('[data-el="custom"]').style.display = range === 'custom' ? 'flex' : 'none';
+    ov.querySelector('[data-el="rangeHint"]').textContent = isBackup() && range !== 'all'
+      ? '只含這段日期的記錄（配對的轉帳、解鎖另一半會一起帶），錢包、欠款、定期、預算照樣全帶；這種部分備份只能用「合併」匯入。'
+      : '';
   };
   const renderFmt = () => {
     ov.querySelectorAll('[data-f]').forEach((x) => x.classList.toggle('active', x.dataset.f === fmt));
     ov.querySelector('[data-el="fmtHint"]').textContent = FMT_HINTS[fmt] || '';
+    renderRange();
   };
   renderFmt();
-  ov.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { fmt = b.dataset.f; renderFmt(); });
-  ov.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = b.dataset.r; ov.querySelectorAll('[data-r]').forEach((x) => x.classList.toggle('active', x === b)); });
+  // 備份預設整份；要分段再自己選區間
+  ov.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => {
+    const wasBackup = isBackup();
+    fmt = b.dataset.f;
+    if (isBackup() && !wasBackup) range = 'all';
+    renderFmt();
+  });
+  ov.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { range = b.dataset.r; renderRange(); });
+  const selectedRange = () => {
+    if (range === 'all') return null;
+    if (range === 'month') return monthRange();
+    if (range === 'year') { const y = new Date().getFullYear(); return { start: `${y}-01-01`, end: `${y}-12-31` }; }
+    const start = ov.querySelector('[data-el="start"]').value;
+    const end = ov.querySelector('[data-el="end"]').value;
+    if (!start || !end) throw new Error('請選開始與結束日期');
+    if (start > end) throw new Error('開始日期不能晚於結束日期');
+    return { start, end };
+  };
   ov.querySelector('[data-el="go"]').onclick = async () => {
     let qs = `format=${fmt}`;
-    const isBackup = fmt === 'json' || fmt === 'zip';
-    if (!isBackup && range !== 'all') {
-      const now = new Date();
-      if (range === 'month') { const { start, end } = monthRange(); qs += `&start_date=${start}&end_date=${end}`; }
-      else { qs += `&start_date=${now.getFullYear()}-01-01&end_date=${now.getFullYear()}-12-31`; }
-    }
     try {
+      const sel = selectedRange();
+      if (sel) qs += `&start_date=${sel.start}&end_date=${sel.end}`;
       const res = await apiCall(`/admin/api/accounting/export?${qs}`);
-      if (!res.ok) throw new Error('匯出失敗');
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '匯出失敗');
       // 瀏覽器：直接下載；APK：WebView 不處理下載，改存到 app 內再開原生分享
       const result = await saveResponse(res, `記帳_${monthStr()}.${fmt === 'xlsx' ? 'xlsx' : fmt}`);
       if (result === 'downloaded') showToast('已開始下載', 'success');
@@ -272,7 +331,7 @@ function openImport() {
     <div data-el="result" style="margin-top:var(--space-lg)"></div>`);
   const HINTS = {
     merge: '把備份加進目前的資料；已經有的不會重複加入。',
-    replace: '<span style="color:var(--expense)">先刪除目前所有記錄、錢包、預算、定期、欠款，再換成備份的內容。</span>舊格式備份不能用這個方式。',
+    replace: '<span style="color:var(--expense)">先刪除目前所有記錄、錢包、預算、定期、欠款，再換成備份的內容。</span>舊格式備份、只含部分日期的備份不能用這個方式。',
   };
   let mode = 'merge';
   const renderMode = () => {

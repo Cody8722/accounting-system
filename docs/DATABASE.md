@@ -24,6 +24,10 @@
   deleted_at: DateTime,             // 自助刪除帳號後進垃圾桶的時間（可選；有值 = 垃圾桶中，所有 token 失效、不能登入使用）
   purge_at: DateTime,               // 垃圾桶保留期滿、由 manage_trash.py 永久清除的時間（可選）
   original_email: String,           // 垃圾桶帳號的 Email 被新註冊接管後，原 Email 存這裡（email 改成佔位值；可選）
+  migration_code_hash: String,      // 遷移代碼的 SHA-256（垃圾桶帳號才有；兌換、還原或重新產生時換掉或移除；可選）
+  migration_code_created_at: DateTime, // 目前這組遷移代碼的產生時間（可選）
+  migrated_to: ObjectId,            // 遷移代碼兌換後：資料搬去的帳號（可選；來源資料不動）
+  migrated_at: DateTime,            // 遷移代碼兌換時間（可選）
   category_config: {                // 使用者自訂分類（可選；沒有此欄位 = 用前端內建預設）
     expense: [{ group: String, icon: String, color: String, items: [String] }],  // 支出大類（icon 為 Tabler 的 ti-xxx、color 為 #rrggbb）
     income:  [{ group, icon, color, items }],                                    // 收入大類
@@ -82,6 +86,8 @@
   // 以下三個欄位僅「欠款還款同步寫入」的記錄才有（見 debts 集合）；
   // 一般手動記帳不會帶這些欄位，前端也不提供手動輸入介面
   debt_id: ObjectId,     // 對應 debts._id（可選）
+  debt_role: String,     // 'open'（建立欠款時記的借出／借入）或 'repayment'（還款）；舊資料沒有（可選）
+  debt_member_idx: Number, // 分帳成員還款時是哪位成員（members 的索引；可選）
   auto_generated: Boolean, // true = 由還款動作或現金不足自動提領產生（可選）
   debt_deleted: Boolean  // 對應的欠款已被刪除，但保留這筆記帳歷史（可選）
 }
@@ -138,7 +144,8 @@
   paid_amount: Number,   // 已還金額累計
   is_settled: Boolean,   // 是否已結清
   repayments: [          // 單人欠款的還款紀錄
-    { amount: Number, date: String, note: String }
+    { amount: Number, date: String, note: String,
+      record_id: ObjectId }  // 對應的記帳記錄 records._id（新資料才有）
   ],
   members: [             // 多人分帳時才有（單人欠款為空陣列）
     { name: String, share: Number, paid_amount: Number, is_settled: Boolean }
@@ -147,7 +154,7 @@
 }
 ```
 
-> 還款時（`POST /admin/api/debts/<id>/repay` 或分帳成員還款）會**同步在 `records` 插入一筆**帶 `debt_id`/`auto_generated: true` 的記帳記錄（收入分類「債務收回」或支出分類「債務償還」），讓現金流與欠款狀態保持一致。刪除欠款時，對應的自動記帳記錄不會被刪除，而是標記 `debt_deleted: true` 保留歷史。
+> 還款時（`POST /admin/api/debts/<id>/repay` 或分帳成員還款）會**同步在 `records` 插入一筆**帶 `debt_id`/`auto_generated: true` 的記帳記錄（收入分類「債務收回」或支出分類「債務償還」），讓現金流與欠款狀態保持一致。在明細刪掉這筆記錄時欠款已付會退回、還款紀錄移除（原本因它結清的變回未結清）；改金額時欠款已付跟著調整，超過剩餘金額會被拒絕；改日期時還款紀錄跟著改；欠款產生的記錄不能改類型。舊資料以描述「還款：名字」找成員、以金額＋日期找還款紀錄。刪除欠款時，對應的自動記帳記錄不會被刪除，而是標記 `debt_deleted: true` 保留歷史。
 >
 > 列表/單筆查詢回傳時，`members` 非空的欠款會動態附加 `total_members`／`paid_members`／`pending_receivable`（未存於資料庫，即時計算）。
 

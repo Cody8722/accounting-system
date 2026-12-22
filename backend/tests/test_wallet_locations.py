@@ -22,6 +22,18 @@ from main import app
 import auth as auth_module
 import db as db_module
 
+# 每支測試用新的帳號 ID：錢包不可同名、數量有上限（2d），共用固定帳號會互相干擾。
+# 測試之間不清空資料庫，固定帳號會累積前面測試建立的錢包。
+USER_ID = str(ObjectId())
+OTHER_ID = str(ObjectId())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_user_ids():
+    global USER_ID, OTHER_ID
+    USER_ID = str(ObjectId())
+    OTHER_ID = str(ObjectId())
+
 
 @pytest.fixture
 def client():
@@ -35,7 +47,7 @@ def client():
 @pytest.fixture
 def auth_headers():
     token = auth_module.generate_jwt(
-        "000000000000000000000201", "location_test@example.com", "Location Test User"
+        USER_ID, "location_test@example.com", "Location Test User"
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -43,7 +55,7 @@ def auth_headers():
 @pytest.fixture
 def other_auth_headers():
     token = auth_module.generate_jwt(
-        "000000000000000000000202", "location_other@example.com", "Other User"
+        OTHER_ID, "location_other@example.com", "Other User"
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -644,9 +656,10 @@ class TestDeleteCascade:
         ).get_json()["total"]
         assert after == before - 1
 
-    def test_delete_transfer_directly_does_not_touch_expense(
+    def test_delete_auto_transfer_directly_is_blocked(
         self, client, auth_headers, wallet_a
     ):
+        """2c 定案（2026-12-16）：自動提領不能單獨刪，要刪請刪支出。"""
         client.post(
             "/admin/api/accounting/records",
             json=_income(1000, wallet_a, location="bank"),
@@ -666,11 +679,15 @@ class TestDeleteCascade:
         del_r = client.delete(
             f"/admin/api/accounting/records/{transfer_id}", headers=auth_headers
         )
-        assert del_r.status_code == 200
+        assert del_r.status_code == 400
         assert (
             db_module.accounting_records_collection.find_one(
                 {"_id": ObjectId(expense_id)}
             )
+            is not None
+        )
+        assert (
+            db_module.accounting_records_collection.find_one({"_id": transfer_id})
             is not None
         )
 
@@ -722,7 +739,7 @@ class TestLocationSummary:
         """舊資料（此功能上線前建立）完全沒有 location 欄位，$group _id 會省略
         該 key，跟先前 wallet_id 的 KeyError bug 是同一類問題，這裡先寫死避免再犯。"""
         legacy_doc = {
-            "user_id": ObjectId("000000000000000000000201"),
+            "user_id": ObjectId(USER_ID),
             "type": "income",
             "amount": 500,
             "category": "測試",

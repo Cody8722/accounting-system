@@ -120,6 +120,29 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.overlay.center [data-wallet]').filter({ hasText: 'E2E錢包' })).toHaveClass(/active/);
   });
 
+  test('明細：當月超過 200 筆也全部列出（自動抓下一頁）', async ({ page }) => {
+    // 塞到上個月，不影響其他測試看的當月；用匯入一次寫入，避開新增端點的限速
+    const d = new Date();
+    d.setDate(1);
+    d.setMonth(d.getMonth() - 1);
+    const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const records = Array.from({ length: 205 }, (_, i) => ({
+      type: 'expense', amount: 1, category: '早餐', location: 'bank',
+      date: `${month}-${String((i % 28) + 1).padStart(2, '0')}`, description: `分頁${i}`,
+    }));
+    const token = await authToken(page);
+    const res = await fetch(`${BACKEND}/admin/api/accounting/import?mode=merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ version: '2.0', records }),
+    });
+    expect(res.status).toBe(200);
+
+    await gotoLedger(page);
+    await page.click('.desktop-main [data-el="prev"]');
+    await expect(page.locator('.desktop-main .page-sub')).toContainText('共 205 筆', { timeout: 15000 });
+  });
+
   test('編輯記錄：改金額後明細更新', async ({ page }) => {
     await addRecordDesktop(page, '246', '午餐');
     await expect(page.locator('.desktop-main')).toContainText('246', { timeout: 10000 });
@@ -130,6 +153,20 @@ test.describe('v2 核心流程', () => {
     await page.click('.overlay [data-el="save"]');
     await page.waitForSelector('.overlay', { state: 'detached', timeout: 10000 });
     await expect(page.locator('.desktop-main')).toContainText('250', { timeout: 10000 });
+  });
+
+  test('編輯支出改大、現金不足：跳確認提領，確認後才更新', async ({ page }) => {
+    await addRecordDesktop(page, '357', '晚餐');
+    await expect(page.locator('.desktop-main')).toContainText('357', { timeout: 10000 });
+    await page.locator('.desktop-main [data-id]').filter({ hasText: '357' }).first().click();
+    await page.waitForSelector('.overlay [data-el="save"]', { timeout: 10000 });
+    await page.fill('.overlay [data-el="amount"]', '98357');
+    await page.click('.overlay [data-el="save"]');
+    const dialog = page.locator('.sheet.dialog');
+    await expect(dialog).toContainText('提領', { timeout: 10000 });
+    await dialog.locator('[data-act="ok"]').click();
+    await page.waitForSelector('.overlay', { state: 'detached', timeout: 10000 });
+    await expect(page.locator('.desktop-main')).toContainText('98,357', { timeout: 10000 });
   });
 
   test('刪除記錄：確認後從明細消失', async ({ page }) => {
@@ -169,6 +206,40 @@ test.describe('v2 核心流程', () => {
     await expect(page.locator('.desktop-main')).toContainText('總預算', { timeout: 10000 });
     await page.click('[data-nav="settings"]');
     await expect(page.locator('.desktop-main')).toContainText('帳戶管理', { timeout: 10000 });
+  });
+
+  test('統計頁：銀行／現金卡的餘額與本月收支和後端一致', async ({ page }) => {
+    const token = await authToken(page);
+    const api = (path, options = {}) => fetch(`${BACKEND}${path}`, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    });
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const add = await api('/admin/api/accounting/records', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'income', amount: 4321, category: '薪資', date: today, location: 'cash' }),
+    });
+    expect(add.status).toBe(201);
+
+    const month = today.slice(0, 7);
+    const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    const stats = await (await api(`/admin/api/accounting/stats?start_date=${month}-01&end_date=${month}-${lastDay}`)).json();
+    const summary = await (await api('/admin/api/wallets/location-summary')).json();
+    expect(stats.location_stats.income.cash).toBeGreaterThanOrEqual(4321);
+
+    // 記錄是在瀏覽器外寫入的（像別台裝置記帳）：前端的資料版本有 5 秒記憶體去抖，
+    // 概覽剛抓過同一個月的統計，不重新載入可能沿用快取，所以先重新整理
+    await page.reload();
+    await page.waitForSelector('.sidebar', { timeout: 20000 });
+    await page.click('[data-nav="stats"]');
+    const card = page.locator('.desktop-main [data-el="locationCard"]');
+    await expect(card).toContainText('銀行／現金', { timeout: 10000 });
+    const num = async (loc) => Number((await loc.textContent()).replace(/[^0-9.-]/g, ''));
+    expect(await num(card.locator('[data-flow="cash"] [data-el="in"]'))).toBeCloseTo(stats.location_stats.income.cash, 0);
+    expect(await num(card.locator('[data-flow="bank"] [data-el="out"]'))).toBeCloseTo(stats.location_stats.expense.bank, 0);
+    expect(await num(card.locator('[data-loc="cash"] [data-el="bal"]'))).toBeCloseTo(summary.location_totals.cash, 0);
+    expect(await num(card.locator('[data-loc="bank"] [data-el="bal"]'))).toBeCloseTo(summary.location_totals.bank, 0);
   });
 
   test('概覽還在載入時切到別頁：晚到的概覽不會蓋掉現在的畫面', async ({ page }) => {

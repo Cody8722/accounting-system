@@ -69,12 +69,36 @@ def _dump_backup(backup_data: dict) -> bytes:
     ).encode("utf-8")
 
 
+def _backup_range():
+    """備份（json／zip）的日期範圍：(範圍或 None, 錯誤訊息或 None)。起訖都給才算。"""
+    start_date = request.args.get("start_date")
+    end_date = request.args.get("end_date")
+    if not (start_date and end_date):
+        return None, None
+    for value in (start_date, end_date):
+        valid, err = validate_date(value)
+        if not valid:
+            return None, err
+    if start_date > end_date:
+        return None, "開始日期不能晚於結束日期"
+    return (start_date, end_date), None
+
+
+def _backup_filename(prefix: str, date_range, ext: str) -> str:
+    if date_range:
+        return f"{prefix}_{date_range[0]}_至_{date_range[1]}.{ext}"
+    return f"{prefix}_{datetime.now().strftime('%Y%m%d')}.{ext}"
+
+
 def _export_zip():
-    """完整備份＋照片，串流送出 zip（不先在記憶體或硬碟組好整份檔案）。"""
+    """備份＋照片，串流送出 zip（不先在記憶體或硬碟組好整份檔案）。"""
+    date_range, err = _backup_range()
+    if err:
+        return jsonify({"error": err}), 400
     user_oid = ObjectId(request.user_id)
-    backup_data = backup.build_backup(user_oid)
+    backup_data = backup.build_backup(user_oid, date_range=date_range)
     entries = backup_zip.photo_entries(user_oid, backup_data["records"])
-    filename = f"記帳備份含照片_{datetime.now().strftime('%Y%m%d')}.zip"
+    filename = _backup_filename("記帳備份含照片", date_range, "zip")
     logger.info(
         f"匯出 zip 備份：{backup_data['count']} 筆記錄、{len(entries)} 張照片"
         f" (user: {request.email})"
@@ -148,6 +172,11 @@ def export_accounting_records():
             export_format = "csv"
         if export_format == "zip":
             return _export_zip()
+        backup_range = None
+        if export_format == "json":
+            backup_range, range_err = _backup_range()
+            if range_err:
+                return jsonify({"error": range_err}), 400
 
         query = {"user_id": ObjectId(request.user_id)}
 
@@ -176,13 +205,17 @@ def export_accounting_records():
         record_count = len(raw_records)
 
         filename_base = "記帳備份" if export_format == "json" else "記帳記錄"
-        if export_format != "json" and start_date and end_date:
+        if export_format == "json" and backup_range:
+            filename_base += f"_{backup_range[0]}_至_{backup_range[1]}"
+        elif export_format != "json" and start_date and end_date:
             filename_base += f"_{start_date}_至_{end_date}"
         else:
             filename_base += f"_{datetime.now().strftime('%Y%m%d')}"
 
         if export_format == "json":
-            backup_data = backup.build_backup(ObjectId(request.user_id))
+            backup_data = backup.build_backup(
+                ObjectId(request.user_id), date_range=backup_range
+            )
             record_count = backup_data["count"]
             filename = filename_base + ".json"
             response = Response(

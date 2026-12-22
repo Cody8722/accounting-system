@@ -31,6 +31,24 @@ bp = Blueprint("wallets", __name__)
 
 MAX_META_LENGTH = 40  # icon / color 等輔助欄位的長度上限
 EDITABLE_FIELDS = ("name", "icon", "color", "is_default")  # 封存中不可修改的欄位
+MAX_WALLETS = 50  # 每個帳號的錢包數量上限（含已封存）
+
+
+def _name_key(name):
+    return str(name or "").strip().casefold()
+
+
+def _name_taken(user_oid, name, exclude_id=None):
+    """同一帳號已有同名錢包（忽略頭尾空白與大小寫，含已封存）。"""
+    key = _name_key(name)
+    for w in db.wallets_collection.find({"user_id": user_oid}, {"name": 1}):
+        if w["_id"] != exclude_id and _name_key(w.get("name")) == key:
+            return True
+    return False
+
+
+def _duplicate_name_response(name):
+    return jsonify({"error": f"已有名為「{name}」的錢包，請換一個名稱"}), 409
 
 
 def _clean_meta(value):
@@ -94,6 +112,17 @@ def create_wallet():
             return jsonify({"error": name}), 400
 
         user_oid = ObjectId(request.user_id)
+        if db.wallets_collection.count_documents({"user_id": user_oid}) >= MAX_WALLETS:
+            return (
+                jsonify(
+                    {
+                        "error": f"錢包最多 {MAX_WALLETS} 個（含已封存），請先刪除不用的錢包"
+                    }
+                ),
+                400,
+            )
+        if _name_taken(user_oid, name):
+            return _duplicate_name_response(name)
         is_default = bool(data.get("is_default", False))
 
         doc = {
@@ -155,6 +184,8 @@ def update_wallet(wallet_id):
             valid, name = validate_wallet_name(data["name"])
             if not valid:
                 return jsonify({"error": name}), 400
+            if _name_taken(user_oid, name, exclude_id=wallet_oid):
+                return _duplicate_name_response(name)
             update_fields["name"] = name
 
         if "icon" in data:

@@ -27,6 +27,18 @@ import db as db_module
 # Fixtures
 # ---------------------------------------------------------------------------
 
+# 每支測試用新的帳號 ID：錢包不可同名、數量有上限（2d），共用固定帳號會互相干擾。
+# 測試之間不清空資料庫，固定帳號會累積前面測試建立的錢包。
+USER_ID = str(ObjectId())
+OTHER_ID = str(ObjectId())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_user_ids():
+    global USER_ID, OTHER_ID
+    USER_ID = str(ObjectId())
+    OTHER_ID = str(ObjectId())
+
 
 @pytest.fixture
 def client():
@@ -41,7 +53,7 @@ def client():
 def auth_headers():
     """固定 user_id 的 JWT headers（直接產生，不走 register/login）"""
     token = auth_module.generate_jwt(
-        "000000000000000000000101", "wallet_test@example.com", "Wallet Test User"
+        USER_ID, "wallet_test@example.com", "Wallet Test User"
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -49,9 +61,7 @@ def auth_headers():
 @pytest.fixture
 def other_auth_headers():
     """第二個用戶的 auth headers，用於用戶隔離測試"""
-    token = auth_module.generate_jwt(
-        "000000000000000000000102", "wallet_other@example.com", "Other User"
-    )
+    token = auth_module.generate_jwt(OTHER_ID, "wallet_other@example.com", "Other User")
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -483,7 +493,7 @@ class TestWalletBalances:
         if db_module.accounting_records_collection is None:
             pytest.fail("DB not available")
         legacy_doc = {
-            "user_id": ObjectId("000000000000000000000101"),
+            "user_id": ObjectId(USER_ID),
             "type": "income",
             "amount": 500,
             "category": "測試",

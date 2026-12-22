@@ -5,6 +5,7 @@ GET  /api/user/profile       取得個人資料
 PUT  /api/user/profile       更新個人資料
 POST /api/user/change-password 修改密碼
 POST /api/user/delete-account  自助刪除帳號（進垃圾桶，保留期內可還原；0 天 = 立即永久刪除）
+POST /api/user/migrate-in      用遷移代碼把垃圾桶帳號的資料合併進來
 """
 
 import logging
@@ -12,9 +13,11 @@ from datetime import datetime
 
 import account_trash
 import auth
+import backup
 import db
+import migration
 from bson import ObjectId
-from extensions import limiter, require_auth
+from extensions import _cache_invalidate_user, limiter, require_auth
 from flask import Blueprint, jsonify, request
 
 logger = logging.getLogger(__name__)
@@ -215,10 +218,16 @@ def delete_account():
             return jsonify({"message": "帳號已永久刪除", "purge_at": None}), 200
 
         purge_at = account_trash.move_to_trash(uid, retention)
+        code = migration.issue_code(uid)
         logger.info(f"用戶刪除帳號（進垃圾桶 {retention} 天）: {request.email}")
         return (
             jsonify(
-                {"message": "帳號已刪除", "purge_at": purge_at.isoformat()},
+                {
+                    "message": "帳號已刪除",
+                    "purge_at": purge_at.isoformat(),
+                    # 只顯示這一次；之後要在垃圾桶畫面用 Email＋密碼重新產生
+                    "migration_code": code,
+                },
             ),
             200,
         )
@@ -226,3 +235,41 @@ def delete_account():
     except Exception as e:
         logger.error(f"刪除帳號失敗: {e}")
         return jsonify({"error": "刪除帳號失敗"}), 500
+
+
+@bp.route("/api/user/migrate-in", methods=["POST"])
+@require_auth
+@limiter.limit("5 per hour")
+def migrate_in():
+    """
+    用遷移代碼把垃圾桶帳號的資料合併進目前帳號（照片一起複製）。
+
+    body: {"code": "XXXX-XXXX-XXXX-XXXX-XXXX"}（大小寫、空白、連字號不拘）
+    回應同匯入備份：imported／details（各集合 imported、duplicates、invalid，照片另計）。
+    代碼無效、已用過、來源已還原或保留期已滿，一律回 400 同一句話。
+    """
+    if db.users_collection is None:
+        return jsonify({"error": "資料庫未連線"}), 500
+    data = request.get_json(silent=True) or {}
+    try:
+        stats = migration.redeem(data.get("code"), ObjectId(request.user_id))
+    except (migration.MigrationError, backup.BackupError) as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"遷移資料失敗: {e}")
+        return jsonify({"error": "遷移失敗，請稍後再試"}), 500
+    _cache_invalidate_user(request.user_id)
+    rec = stats["records"]
+    logger.info(f"遷移代碼兌換成功: {stats} (user: {request.email})")
+    return (
+        jsonify(
+            {
+                "message": "資料已搬入",
+                "imported": rec["imported"],
+                "duplicates": rec["duplicates"],
+                "invalid": rec["invalid"],
+                "details": stats,
+            }
+        ),
+        200,
+    )

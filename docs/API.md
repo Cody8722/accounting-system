@@ -223,15 +223,21 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 
 **回應 (200)**:
 ```json
-{ "message": "帳號已刪除", "purge_at": "2026-12-16T19:08:19.661877" }
+{ "message": "帳號已刪除", "purge_at": "2026-12-16T19:08:19.661877", "migration_code": "ABCD-EFGH-JKMN-PQRS-TUVW" }
 ```
-立即永久刪除時 `purge_at` 為 `null`。密碼錯誤回 **400**（不是 401，避免前端誤判為登入過期而登出）。
+立即永久刪除時 `purge_at` 為 `null`、沒有 `migration_code`。`migration_code`（遷移代碼）只回這一次，資料庫只存雜湊；用法見下方「遷移代碼」。密碼錯誤回 **400**（不是 401，避免前端誤判為登入過期而登出）。
 
 **垃圾桶期間的行為**
 - 用原帳密 `POST /api/auth/login` → **403** `{"code": "account_in_trash", "purge_at": "..."}`（密碼錯誤仍是一般的 401，不洩漏狀態）
 - `POST /api/auth/restore-account` `{"email","password"}` → 200 `{token, user}`（等同登入；還原前簽發的舊 token 不會復活）；保留期已滿回 410
 - 忘記／重設密碼流程不處理垃圾桶帳號
-- 有人用同一個 Email 重新註冊：註冊成功並接管該 Email，原垃圾桶帳號資料與保留期不動，但失去 Email（改存 `original_email`），之後無法再用 Email 還原
+- 有人用同一個 Email 重新註冊：註冊成功並接管該 Email，原垃圾桶帳號資料與保留期不動，但失去 Email（改存 `original_email`），之後無法再用 Email 還原，也不能重新產生遷移代碼（原本拿到的代碼仍可用）
+
+**遷移代碼**（把垃圾桶帳號的資料搬到另一個帳號）
+- 格式 `XXXX-XXXX-XXXX-XXXX-XXXX`（20 碼，不含 0/O/1/I/L）；兌換時大小寫、空白、連字號不拘
+- `POST /api/auth/migration-code` `{"email","password"}`（不需 token）→ 200 `{"migration_code", "purge_at"}`：重新產生，舊代碼立即失效。只限垃圾桶中的帳號（未刪除或 Email 已被接管回 401，同登入失敗計數）；保留期已滿回 410。限速 10 次/小時
+- `POST /api/user/migrate-in` `{"code"}`（需 token）→ 200，回應同匯入備份（`imported`、`duplicates`、`invalid`、`details` 含照片）：伺服器端用備份還原邏輯把來源資料**合併**進目前帳號，照片從硬碟複製。代碼無效、已用過、來源已還原或保留期已滿一律 **400** `遷移代碼無效、已使用或已過期`。限速 5 次/小時
+- 代碼單次有效；兌換後來源帳號標 `migrated_to`／`migrated_at`，資料不動、保留期照舊，原主人仍可用密碼還原（還原會讓代碼失效）
 
 ---
 
@@ -1073,9 +1079,15 @@ GET /admin/api/accounting/stats?start_date=2024-02-01&end_date=2024-02-28
       "_id": "交通",
       "total": 3200
     }
-  ]
+  ],
+  "location_stats": {
+    "income": { "bank": 48000, "cash": 2000, "none": 0 },
+    "expense": { "bank": 20000, "cash": 12500, "none": 0 }
+  }
 }
 ```
+
+`location_stats`：本期收入、支出各按銀行（`bank`）／現金（`cash`）拆開，沒有位置的舊資料歸 `none`；套用同樣的期間與 `wallet_ids`／`categories` 篩選，內部轉移與受限資金不算。
 
 ---
 
@@ -1548,10 +1560,12 @@ GET /admin/api/accounting/comparison?period=week
 **認證**: 需要 JWT Token
 
 **查詢參數** (可選):
-- `start_date`: 開始日期 (YYYY-MM-DD)（`format=json` 時會被忽略，JSON 備份一律匯出全部記錄）
-- `end_date`: 結束日期 (YYYY-MM-DD)（同上）
-- `type`: 記錄類型 (`income` 或 `expense`)（`format=json` 時同樣被忽略）
-- `format`: 匯出格式，`csv`（預設）、`xlsx`、`json`、`zip`；其他值一律視為 `csv`。`zip` 與 `json` 一樣忽略日期／類型篩選
+- `start_date`: 開始日期 (YYYY-MM-DD)；要和 `end_date` 一起給才生效
+- `end_date`: 結束日期 (YYYY-MM-DD)
+- `type`: 記錄類型 (`income` 或 `expense`)（`json`／`zip` 備份忽略）
+- `format`: 匯出格式，`csv`（預設）、`xlsx`、`json`、`zip`；其他值一律視為 `csv`
+
+`json`／`zip` 帶日期範圍時是**部分備份**：記錄只取範圍內，加上配對到範圍外的另一半（`linked_income_id`、`source_transfer_id`、`source_restricted_id` 兩個方向都追），錢包、欠款、定期、預算、分類設定照樣整份；備份多一個 `"range": {"start_date", "end_date"}`，zip 只放這些記錄的照片。備份的日期格式錯或開始晚於結束回 400。部分備份只能用 `mode=merge` 匯入。
 
 **範例請求**:
 ```
@@ -1559,6 +1573,7 @@ GET /admin/api/accounting/export?start_date=2024-02-01&end_date=2024-02-28&type=
 GET /admin/api/accounting/export?format=xlsx
 GET /admin/api/accounting/export?format=json
 GET /admin/api/accounting/export?format=zip
+GET /admin/api/accounting/export?format=zip&start_date=2026-01-01&end_date=2026-03-31
 ```
 
 **回應 (200) — CSV**:
@@ -1613,9 +1628,9 @@ GET /admin/api/accounting/export?format=zip
 
 **功能特點**:
 - CSV/Excel：UTF-8 BOM 支援 Excel 正確顯示中文；`type` 欄位轉為中文顯示（含 `transfer`「轉帳」、`restricted`「受限資金」）
-- JSON 備份：一律匯出全部資料（不套用日期／類型篩選）；記錄、錢包、預算、定期、欠款都是資料庫原本的完整文件（去掉 `user_id`），時間欄位原樣保留；另帶自訂分類 `category_config`。照片檔案不在 JSON 裡（`photos` 只有標記）
+- JSON 備份：預設匯出全部資料（不套用類型篩選；日期範圍見上方「部分備份」）；記錄、錢包、預算、定期、欠款都是資料庫原本的完整文件（去掉 `user_id`），時間欄位原樣保留；另帶自訂分類 `category_config`。照片檔案不在 JSON 裡（`photos` 只有標記）
 - zip 備份（`format=zip`）：`backup.json`（內容同 JSON 備份）＋ `photos/<record_id>/<photo_id>.<ext>`（`record_id` 是備份裡記錄的原始 `_id`）。串流送出，不先在伺服器組好整份檔案；照片用 stored（不再壓縮）。硬碟上找不到的照片不放進 zip
-- 自動生成檔名包含日期範圍（CSV/Excel）或匯出日期（JSON）
+- 自動生成檔名：有日期範圍時包含範圍，否則是匯出日期
 - 速率限制：10 次/小時
 
 ---
@@ -1716,7 +1731,7 @@ GET /admin/api/accounting/export?format=zip
 ```json
 { "error": "格式錯誤：需要包含 records 陣列" }
 ```
-其他 400：JSON 壞掉、`mode` 不是 `merge`／`replace`、舊格式指定 `replace`、2.0 結構錯誤或超過上限。
+其他 400：JSON 壞掉、`mode` 不是 `merge`／`replace`、舊格式或部分備份（有 `range`）指定 `replace`、2.0 結構錯誤或超過上限。
 
 **備註**: 速率限制 5 次/小時。
 

@@ -21,12 +21,34 @@ import { compressImage, uploadPhotos, deletePhoto, fetchPhotoUrl, openPhotoLight
 let cache = [];              // 當月記錄
 let table = { type: 'all', category: '', query: '', sortBy: 'date', sortOrder: 'desc' };
 
+// 一頁最多 200 筆（後端上限）；當月超過就接著抓下一頁，最多 50 頁（1 萬筆）防呆
+const PAGE_LIMIT = 200;
+const MAX_PAGES = 50;
+
+async function fetchAllPages(start, end) {
+  const all = [];
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    let data;
+    try {
+      data = await apiJson(`/admin/api/accounting/records?page=${page}&limit=${PAGE_LIMIT}&start_date=${start}&end_date=${end}&sort_by=date&sort_order=desc${lockQueryParams()}`);
+    } catch (e) {
+      // 離線、後面幾頁沒快取：先顯示已抓到的，不要整頁變空
+      if (e.offline && page > 1) break;
+      throw e;
+    }
+    if (Array.isArray(data)) return data;
+    const rows = data.records || [];
+    all.push(...rows);
+    if (rows.length < PAGE_LIMIT || page >= (data.total_pages || 1)) break;
+  }
+  return all;
+}
+
 async function load() {
   const { start, end } = monthRange();
   let server = [];
   try {
-    const data = await apiJson(`/admin/api/accounting/records?page=1&limit=200&start_date=${start}&end_date=${end}&sort_by=date&sort_order=desc${lockQueryParams()}`);
-    server = Array.isArray(data) ? data : (data.records || []);
+    server = await fetchAllPages(start, end);
   } catch (e) {
     // 離線且無快取時 apiJson 會丟 err.offline；仍要能顯示待同步項，故吞掉續行。
     // 其他錯誤照樣往上拋，讓呼叫端顯示錯誤訊息。
@@ -536,8 +558,16 @@ function openEditIncomeExpense(record) {
     }
     // 已同步的 server 記錄：離線不可編輯
     if (!isOnline()) { showToast('編輯已同步記錄需連線', 'warning'); return; }
+    const put = (payload) => apiJson(`/admin/api/accounting/records/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
     try {
-      await apiJson(`/admin/api/accounting/records/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+      try {
+        await put(body);
+      } catch (e) {
+        // 支出改大（或收入改支出）現金不足：同新增，跳確認框，確認後帶 confirm_withdrawal 重送
+        if (!(e.status === 409 && e.body && e.body.error === 'cash_insufficient')) throw e;
+        if (!(await showConfirm(e.body.message, { confirmText: '確認提領', danger: false }))) return;
+        await put({ ...body, confirm_withdrawal: true });
+      }
       showToast('已更新', 'success'); cleanupPhotoUrls(); ov.remove(); emit('records:changed');
     } catch (e) { showToast(e.message, 'error'); }
   };

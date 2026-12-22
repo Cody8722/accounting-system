@@ -170,6 +170,63 @@ def test_parallel_same_client_id_creates_exactly_one_record(user):
     assert count == 1
 
 
+def test_parallel_resend_with_withdrawal_leaves_no_orphan_transfer(user):
+    """離線重送競態（2c）：同一 client_id 的支出同時送達、都要自動提領時，
+    撞唯一索引的那些請求要把自己先寫的提領刪掉，最後只剩一組支出＋提領。"""
+    with app.test_client() as c:
+        w = c.post("/admin/api/wallets", json={"name": "提領"}, headers=user["headers"])
+        assert w.status_code == 201
+        wallet_id = w.get_json()["id"]
+        r = c.post(
+            f"{ACCOUNTING}/records",
+            json={
+                "type": "income",
+                "amount": 50000,
+                "category": "測試",
+                "date": _today(),
+                "wallet_id": wallet_id,
+                "location": "bank",
+            },
+            headers=user["headers"],
+        )
+        assert r.status_code == 201, r.get_json()
+
+    client_id = str(uuid.uuid4())
+    coll = db_module.accounting_records_collection
+    real_find_one = coll.find_one
+
+    def slow_find_one(query=None, *args, **kwargs):
+        # 拉大「查無重複」到「寫入」之間的空窗，讓每個請求都先寫了提領
+        doc = real_find_one(query, *args, **kwargs)
+        if query and query.get("client_id") == client_id and doc is None:
+            time.sleep(0.15)
+        return doc
+
+    def create(c, i):
+        r = c.post(
+            f"{ACCOUNTING}/records",
+            json={
+                "type": "expense",
+                "amount": 300,
+                "category": "測試",
+                "date": _today(),
+                "wallet_id": wallet_id,
+                "confirm_withdrawal": True,
+                "client_id": client_id,
+            },
+            headers=user["headers"],
+        )
+        return r.status_code
+
+    with mock.patch.object(coll, "find_one", side_effect=slow_find_one):
+        statuses = _run_parallel(create)
+    assert all(s in (200, 201) for s in statuses), statuses
+    owner = ObjectId(user["id"])
+    assert coll.count_documents({"user_id": owner, "client_id": client_id}) == 1
+    transfers = coll.count_documents({"user_id": owner, "type": "transfer"})
+    assert transfers == 1, transfers
+
+
 def test_parallel_recurring_apply_creates_exactly_one_record(user):
     with app.test_client() as c:
         r = c.post(
@@ -192,3 +249,64 @@ def test_parallel_recurring_apply_creates_exactly_one_record(user):
         {"user_id": ObjectId(user["id"]), "description": "並發房租"}
     )
     assert count == 1
+
+
+def test_parallel_repayments_are_all_counted(user):
+    """同時送出的多筆還款都要算進 paid_amount，不能後寫蓋掉先寫（2d）。"""
+    with app.test_client() as c:
+        created = c.post(
+            "/admin/api/debts",
+            json={"debt_type": "lent", "person": "並發", "amount": 10000},
+            headers=user["headers"],
+        )
+        assert created.status_code == 201, created.get_json()
+        debt_id = created.get_json()["id"]
+
+    coll = db_module.debts_collection
+    real_find_one = coll.find_one
+
+    def slow_find_one(query=None, *args, **kwargs):
+        doc = real_find_one(query, *args, **kwargs)
+        if query and query.get("_id") == ObjectId(debt_id):
+            time.sleep(0.15)
+        return doc
+
+    def repay(c, i):
+        return c.post(
+            f"/admin/api/debts/{debt_id}/repay",
+            json={"amount": 100},
+            headers=user["headers"],
+        ).status_code
+
+    with mock.patch.object(coll, "find_one", side_effect=slow_find_one):
+        statuses = _run_parallel(repay)
+    assert statuses == [200] * THREADS, statuses
+    doc = real_find_one({"_id": ObjectId(debt_id)})
+    assert doc["paid_amount"] == 100 * THREADS
+    assert len(doc["repayments"]) == THREADS
+
+
+def test_parallel_repayments_cannot_exceed_amount(user):
+    """8 筆各 100 同時還一筆 500 的欠款：剛好 5 筆成功，其餘回 400，已付不超過 500。"""
+    with app.test_client() as c:
+        created = c.post(
+            "/admin/api/debts",
+            json={"debt_type": "borrowed", "person": "超額", "amount": 500},
+            headers=user["headers"],
+        )
+        assert created.status_code == 201, created.get_json()
+        debt_id = created.get_json()["id"]
+
+    def repay(c, i):
+        return c.post(
+            f"/admin/api/debts/{debt_id}/repay",
+            json={"amount": 100},
+            headers=user["headers"],
+        ).status_code
+
+    statuses = _run_parallel(repay)
+    assert statuses.count(200) == 5, statuses
+    assert statuses.count(400) == THREADS - 5, statuses
+    doc = db_module.debts_collection.find_one({"_id": ObjectId(debt_id)})
+    assert doc["paid_amount"] == 500
+    assert doc["is_settled"] is True
