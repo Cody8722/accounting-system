@@ -6,11 +6,15 @@ routes/debt_links.py — 欠款產生的記帳記錄被刪改時連動欠款（d
 - 改金額：欠款已付跟著調整，超過剩餘就拒絕並提示最多可改成多少；改日期：還款紀錄跟著改
 - 欠款產生的記錄（含建立時的借出／借入）不能改類型
 
+使用者 2026-12-26 定案：在明細改「借出／借入」記錄的金額，欠款金額一起改；
+改得比已還的少、或多人分帳（不知道差額算給誰）就拒絕。
+
 記錄與欠款的對應：新資料記錄帶 `debt_role`（open／repayment）、成員還款帶
 `debt_member_idx`，還款紀錄帶 `record_id`；舊資料沒有這些欄位時，以描述「還款：名字」
 找成員、以金額＋日期找還款紀錄。
 """
 
+import logging
 from datetime import datetime
 
 from flask import jsonify
@@ -20,12 +24,17 @@ import db
 from routes.debts import (
     _CENT_EPS,
     _covers,
+    _fmt_amount,
     _overpay_response,
     _paid_at_most,
     _remaining,
 )
 
+logger = logging.getLogger(__name__)
+
 REPAY_PREFIX = "還款："
+OPEN_TYPE = {"lent": "expense", "borrowed": "income"}
+MEMBERS_AMOUNT_MSG = "這筆是多人分帳的欠款，金額不能在這裡修改"
 TYPE_LOCKED_MSG = "這筆是欠款產生的記錄，類型不能修改"
 
 
@@ -36,6 +45,15 @@ def is_repayment_record(record):
     if role:
         return role == "repayment"
     return str(record.get("description") or "").startswith(REPAY_PREFIX)
+
+
+def _is_open_record(debt, record):
+    """建立欠款時記的借出／借入。舊資料沒有 debt_role，用收支方向分辨
+    （借出是支出、收回是收入；借入相反），備註使用者可能改過，不能拿來判斷。"""
+    role = record.get("debt_role")
+    if role:
+        return role == "open"
+    return record.get("type") == OPEN_TYPE.get(debt.get("debt_type"))
 
 
 def _member_index(debt, record):
@@ -213,6 +231,39 @@ def on_record_deleted(record, user_oid):
             return
 
 
+def _check_open_amount(debt, new_amount):
+    """改借出／借入金額前檢查；回傳錯誤回應或 None。"""
+    if debt.get("members"):
+        return jsonify({"error": MEMBERS_AMOUNT_MSG}), 400
+    paid = debt.get("paid_amount") or 0
+    if paid - new_amount > _CENT_EPS:
+        verb = "收" if debt.get("debt_type") == "lent" else "還"
+        msg = f"這筆欠款已{verb} {_fmt_amount(paid)}，金額不能改得比它少"
+        return jsonify({"error": msg}), 400
+    return None
+
+
+def _apply_open_amount(debt, new_amount, user_oid):
+    """欠款金額改成和借出／借入記錄一樣，並重算結清（手動結清的不動）。"""
+    coll = db.debts_collection
+    after = coll.find_one_and_update(
+        {
+            "_id": debt["_id"],
+            "user_id": user_oid,
+            **_paid_at_most("paid_amount", new_amount + _CENT_EPS),
+        },
+        {"$set": {"amount": new_amount, "updated_at": datetime.now()}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if after is None:
+        # 檢查之後剛好有還款進來、超過新金額，或欠款被刪了
+        logger.warning(f"借出／借入金額未能同步到欠款 {debt['_id']}")
+        return
+    sets = _settle_updates({**after, "amount": debt.get("amount")}, after, None)
+    if sets:
+        coll.update_one({"_id": debt["_id"]}, {"$set": sets})
+
+
 def prepare_record_edit(existing, update_data, user_oid):
     """編輯欠款產生的記錄前檢查；回傳 (錯誤回應或 None, 主記錄寫入後要做的事或 None)。
 
@@ -222,8 +273,6 @@ def prepare_record_edit(existing, update_data, user_oid):
         return None, None
     if "type" in update_data and update_data["type"] != existing.get("type"):
         return (jsonify({"error": TYPE_LOCKED_MSG}), 400), None
-    if not is_repayment_record(existing):
-        return None, None
     debt = _find_debt(existing, user_oid)
     if debt is None:
         return None, None
@@ -231,6 +280,14 @@ def prepare_record_edit(existing, update_data, user_oid):
     old_amount = existing.get("amount") or 0
     new_amount = update_data.get("amount", old_amount)
     delta = round(new_amount - old_amount, 2)
+    if not is_repayment_record(existing):
+        if abs(delta) < _CENT_EPS or not _is_open_record(debt, existing):
+            return None, None
+        error = _check_open_amount(debt, new_amount)
+        if error is not None:
+            return error, None
+        return None, lambda: _apply_open_amount(debt, new_amount, user_oid)
+
     entry_set = {}
     if abs(delta) >= _CENT_EPS:
         entry_set["amount"] = new_amount
