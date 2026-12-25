@@ -48,18 +48,59 @@ const page = (title, body) => `<!DOCTYPE html>
   @media (prefers-color-scheme: dark) { body { background:#1c1c1e; color:#f5f5f7; } }
   h1 { font-size:20px; margin:0 0 12px; }
   p { font-size:15px; line-height:1.6; margin:0 0 20px; opacity:.8; }
-  a { display:inline-block; padding:12px 28px; border-radius:12px; background:#0a84ff; color:#fff; text-decoration:none; font-size:16px; }
+  a, button { display:inline-block; padding:12px 28px; border:0; border-radius:12px; background:#0a84ff; color:#fff; text-decoration:none; font-size:16px; }
+  form { margin-top:36px; padding-top:28px; border-top:1px solid rgba(128,128,128,.3); }
+  form[hidden] { display:none; }
+  input { width:100%; max-width:260px; box-sizing:border-box; margin:0 0 12px; padding:12px; border:1px solid rgba(128,128,128,.5); border-radius:12px; background:transparent; color:inherit; font-size:16px; text-align:center; }
+  #msg { margin:14px 0 0; }
 </style>
 </head>
 <body><div>${body}</div></body>
 </html>
 `;
 
+// 錯誤頁：在家沒開 Tailscale、又還沒設定「在家直連」時，在這裡就能填。
+// HomeNetwork 是殼裡的外掛（HomeNetworkPlugin.java）；設定過的話先自動重試一次，
+// 因為剛開 App 時第一個請求可能比代理設定生效還早。
+const errorScript = `<script>
+(() => {
+  const url = ${JSON.stringify(cfg.url)};
+  const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.HomeNetwork;
+  if (!plugin) return;
+  const form = document.getElementById('home');
+  const input = document.getElementById('ip');
+  const msg = document.getElementById('msg');
+  plugin.status().then((s) => {
+    if (!s.supported) return;
+    form.hidden = false;
+    input.value = s.address;
+    const last = Number(sessionStorage.getItem('autoRetryAt') || 0);
+    if (s.address && Date.now() - last > 30000) {
+      sessionStorage.setItem('autoRetryAt', String(Date.now()));
+      location.replace(url);
+    }
+  }).catch(() => {});
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg.textContent = '測試中…';
+    try {
+      const r = await plugin.save({ address: input.value.trim() });
+      if (r.reachable) { msg.textContent = '連上了，正在開啟…'; location.replace(url); return; }
+      msg.textContent = r.address ? '已儲存，但現在連不到這個 IP。請確認手機連的是家裡的 Wi-Fi，IP 也沒打錯。' : '已關閉在家直連。';
+    } catch (err) { msg.textContent = err.message || '儲存失敗'; }
+  });
+})();
+</script>`;
+
 writeFileSync(join(root, 'capacitor.config.json'), JSON.stringify(capacitorConfig, null, 2) + '\n');
 writeFileSync(join(root, 'www', 'index.html'), page(cfg.name, `<h1>正在開啟${cfg.name}…</h1><p><a href="${cfg.url}">開啟</a></p>`));
 writeFileSync(join(root, 'www', 'error.html'), page('無法連線', [
   '<h1>連不到記帳伺服器</h1>',
-  '<p>請確認手機已連上 Tailscale，再按重試。<br>連過一次之後，沒網路時也能打開（離線模式）。</p>',
+  '<p>在外面請先連上 Tailscale，再按重試。<br>連過一次之後，沒網路時也能打開（離線模式）。</p>',
   `<a href="${cfg.url}">重試</a>`,
+  '<form id="home" hidden><p>在家裡不想開 Tailscale：填伺服器在家裡的 IP。</p>',
+  '<input id="ip" inputmode="decimal" autocomplete="off" placeholder="例如 192.168.1.10" aria-label="伺服器在家裡的 IP"><br>',
+  '<button type="submit">儲存並測試</button><p id="msg" role="status"></p></form>',
+  errorScript,
 ].join('')));
 console.log(`已設定為 ${target}：${cfg.url}`);

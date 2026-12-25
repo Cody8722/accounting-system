@@ -10,12 +10,24 @@
 | applicationId | `io.github.cody8722.accounting` | `io.github.cody8722.accounting.test`（可和正式版並存） |
 | 誰建 | 發布 GitHub Release 時，CI 建好附在 Release | 推送 develop／release、PR、手動觸發時，CI 建好放在 Actions 的 artifact |
 
-限制：手機要連上 Tailscale 才能第一次打開；連過之後 Service Worker 有快取，沒網路也能開（離線模式）。
+限制：手機要連上 Tailscale，或在家設定好「在家直連」，才能第一次打開；連過之後 Service Worker 有快取，沒網路也能開（離線模式）。
 
 ## 網頁在 App 裡的差異
 
 - 匯出報表：WebView 不處理下載，改成存到 App 內，再開手機的分享選單（存到雲端硬碟、傳給 LINE…）。程式在 `frontend/v2/js/native.js`，瀏覽器裡照舊直接下載。
 - 其餘功能與瀏覽器相同。CSP 不影響 Capacitor 注入的原生橋接（用 WebView 的 document-start script，不是行內 `<script>`）。
+
+## 在家直連（在家不用開 Tailscale）
+
+在 App 填一次伺服器在家裡的區網 IP，之後自動選路：在家走區網，出門走 Tailscale。
+設定位置：「我的 → 在家直連」，或連不上時的錯誤頁。IP 只存在該手機，不進 repo、也不在 APK 裡。
+
+- **前提**：伺服器的 443 埠在區網連得到，而且用的是 `*.ts.net` 的有效憑證（正式站的 `accounting-proxy` 就是）。測試站只在 tailnet 裡，區網連不到，所以測試版 App 只能測設定畫面和走 Tailscale 的情況。
+- **IP 要固定**：請在路由器把伺服器設成固定 IP（DHCP 保留）；IP 變了就到 App 改。
+- **做法**：`HomeProxy.java` 在 App 內聽 `127.0.0.1`，用 WebView 的 `ProxyController` 只把記帳網域交給它轉送。網址不變、TLS 仍是端到端，所以登入狀態、離線資料、Service Worker 都沿用。走區網前先驗證對方的憑證，在別人家遇到同一個內網 IP 會自動改走 Tailscale。
+- 切換 Wi-Fi 或開關 VPN 時會關掉舊連線重新選路。家裡連不到時 60 秒內不重試（換網路會立刻重試）。
+- 需要夠新的 Android System WebView（支援 `PROXY_OVERRIDE_REVERSE_BYPASS`）；太舊會提示更新。
+- 只有 App 有這個功能，手機瀏覽器仍要開 Tailscale。
 
 ## 第一次設定：簽章金鑰（只做一次，要自己保管）
 
@@ -47,6 +59,8 @@ APK 必須用同一把金鑰簽章才能「更新」；**金鑰遺失就只能�
 3. 有新 Release 時 Obtainium 會通知；每次安裝仍需手動確認（Android 的規定）。
 
 測試版：到 GitHub → Actions → Android APK → 某次執行 → Artifacts 下載 `apk-test-…`，解壓後安裝。
+
+預覽版：手動觸發 Android APK 時選 `preview`，會載入**正式站**但裝成「記帳（測試）」，不影響正式版 App。用來在發版前測原生功能（例如在家直連）；裡面看到的是正式資料。
 
 ## 本機開發（需要 Android Studio）
 

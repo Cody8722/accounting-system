@@ -92,7 +92,7 @@ Flask 應用程式，路由拆分為 `backend/routes/` 目錄下的 Blueprint �
 - **自訂分類**：`categories.js`（載入／本機快取／套用／儲存；啟動時先同步套用快取、再向後端確認）、`category-editor.js`（「我的 → 分類設定」編輯畫面，用到才動態載入）。`config.js` 的 `CATEGORY_TREE`／`QUICK_LEAVES` 是被各模組直接 import 的物件，`applyCategoryConfig()` 只「原地」換內容、不換物件
 - **遷移代碼**：`migration.js`（刪除帳號後的代碼方塊、垃圾桶登入時重新產生；兌換畫面在 `settings.js` 的「帳戶管理」）
 - **欠款**：`debts.js`（我欠別人／別人欠我：清單、新增、還款收款記到指定錢包與位置；待還金額在手機帳本餘額條另列「可用」扣除；入口「我的 → 欠款」與餘額條「待還／待收」）
-- **套殼 APK**：`native.js`（偵測是否在 Capacitor 殼裡；匯出檔在 APK 內改存到 app 快取再開原生分享，瀏覽器照舊下載）。殼本身在根目錄 `mobile/`（載入 NAS 網頁的 Capacitor Android 專案，見 `docs/ANDROID_APK.md`）
+- **套殼 APK**：`native.js`（偵測是否在 Capacitor 殼裡；匯出檔在 APK 內改存到 app 快取再開原生分享，瀏覽器照舊下載；`homeNetwork()` 取得「在家直連」外掛）。殼本身在根目錄 `mobile/`（載入 NAS 網頁的 Capacitor Android 專案，見 `docs/ANDROID_APK.md`；`HomeProxy.java` 是「在家直連」的選路代理，純 Java、有單元測試）
 - **其他**：`settings.js`（帳戶管理、分類設定入口、定期項目、欠款入口、資料同步、匯出、匯入備份（合併／整批還原）、照片瀏覽入口、記帳時記錄位置開關）
 
 事件一律用 `addEventListener` 綁定，不寫 `onclick=` 等行內屬性、也不寫行內 `<script>`（前端 CSP 的 `script-src` 不收 `'unsafe-inline'`，寫了會被瀏覽器擋；`backend/tests/test_frontend_csp.py` 會檢查）。`index.html` 在 `<head>` 先載入的 `js/head.js` 負責預先套主題與記錄啟動動畫時間。模組間狀態/事件經 `store.js` 解耦。
@@ -107,7 +107,7 @@ PWA 相關：`frontend/v2/service-worker.js`（快取策略、版本號控制）
 
 - **後端單元測試**：`backend/tests/`（pytest），使用 `conftest.py` 共享 fixtures，測試時設定 `TESTING=true` 環境變數
 - **前端單元測試**：`frontend/tests/unit/`（Node 內建 `node --test`，非 Jest），測試檔案：`config.test.js`、`exif.test.js`、`invoice.test.js`、`jwt.test.js`、`native.test.js`、`sync.test.js`、`timestamp.test.js`、`utils.test.js`（測試用 JPEG 由 `frontend/tests/fixtures/exifJpeg.js` 組）
-- **E2E 測試**：`frontend/tests/e2e/v2/`（Playwright），測試檔案：`account-deletion.spec.js`、`auth.spec.js`、`backup.spec.js`、`categories.spec.js`、`core.spec.js`、`dataVersion.spec.js`、`debts.spec.js`、`geo.spec.js`、`migration.spec.js`、`offline.spec.js`；同一 spec 內串行執行（避免 MongoDB 帳號資料競爭）
+- **E2E 測試**：`frontend/tests/e2e/v2/`（Playwright），測試檔案：`account-deletion.spec.js`、`auth.spec.js`、`backup.spec.js`、`categories.spec.js`、`core.spec.js`、`dataVersion.spec.js`、`debts.spec.js`、`geo.spec.js`、`home-direct.spec.js`、`migration.spec.js`、`offline.spec.js`；同一 spec 內串行執行（避免 MongoDB 帳號資料競爭）
 
 ---
 
