@@ -15,7 +15,7 @@ import { fetchPhotoGallery, fetchPhotoUrl, openPhotoLightbox } from './photos.js
 import { openEditById } from './ledger.js';
 import { openDebts, fetchDebtTotals, debtCountText } from './debts.js';
 import { geoEnabled, setGeoEnabled, requestPosition } from './geo.js';
-import { saveResponse } from './native.js';
+import { saveResponse, homeNetwork } from './native.js';
 
 function sheet(title, bodyHtml) {
   const ov = document.createElement('div');
@@ -523,6 +523,48 @@ async function toggleGeo(root) {
   showToast(error ? '已開啟，但目前取不到位置；記帳時會再試' : '已開啟：記帳時會記錄座標（只存在你的帳號）', 'success');
 }
 
+const HOME_ROUTE_TEXT = { home: '目前走家裡區網', remote: '目前走 Tailscale', none: '目前沒有連線' };
+
+/** 在家直連（只有 APK 有）：填 NAS 在家裡的 IP，由殼自動選擇走區網或 Tailscale */
+async function openHomeNetwork(root) {
+  const plugin = homeNetwork();
+  let status;
+  try { status = await plugin.status(); } catch (e) { showToast(e.message || '讀取設定失敗', 'error'); return; }
+  if (!status.supported) { showToast('這支手機的 Android System WebView 太舊，請先到 Play 商店更新', 'warning'); return; }
+  const ov = sheet('在家直連', `
+    <div style="font-size:var(--text-base);color:var(--text2);line-height:1.6;margin-bottom:var(--space-lg)">
+      填伺服器在家裡的 IP，在家就不用開 Tailscale。出門會自動改走 Tailscale，登入和資料都不受影響。IP 只存在這支手機。
+    </div>
+    <input data-el="address" type="text" inputmode="decimal" class="field mono" style="margin-bottom:var(--space-xs)" placeholder="例如 192.168.1.10" autocomplete="off" aria-label="伺服器在家裡的 IP" value="${escapeHtml(status.address)}">
+    <div data-el="result" role="status" style="font-size:13px;color:var(--muted2);margin-bottom:var(--space-lg);line-height:1.5">${status.address ? HOME_ROUTE_TEXT[status.route] || '' : ''}</div>
+    <button class="btn-primary" data-el="go" style="width:100%">儲存並測試</button>
+    <button class="btn-primary" data-el="off" style="width:100%;margin-top:var(--space-base);background:var(--fill);color:var(--text);box-shadow:none;${status.address ? '' : 'display:none'}">關閉在家直連</button>`);
+  const input = ov.querySelector('[data-el="address"]'), result = ov.querySelector('[data-el="result"]');
+  const go = ov.querySelector('[data-el="go"]'), off = ov.querySelector('[data-el="off"]');
+  const save = async (address) => {
+    go.disabled = true; off.disabled = true;
+    result.textContent = '測試中…';
+    try {
+      const res = await plugin.save({ address });
+      input.value = res.address;
+      off.style.display = res.address ? '' : 'none';
+      root.querySelector('[data-el="home-status"]').textContent = res.address ? '開' : '關';
+      if (!res.address) result.textContent = '已關閉，一律走 Tailscale';
+      else result.textContent = res.reachable ? '連上了，在家會直接走區網' : '已儲存，但現在連不到這個 IP。人在外面的話是正常的；在家請確認 Wi-Fi 和 IP。';
+    } catch (e) {
+      result.textContent = e.message || '儲存失敗';
+    } finally {
+      go.disabled = false; off.disabled = false;
+    }
+  };
+  go.onclick = () => {
+    const address = input.value.trim();
+    if (!address) { showToast('請輸入 IP', 'warning'); return; }
+    save(address);
+  };
+  off.onclick = () => save('');
+}
+
 function menuGroup(rows) {
   return `<div class="card" style="padding:0;overflow:hidden;margin-bottom:var(--space-lg)">${rows.map((r) => `
     <div class="list-row" data-act="${r.act}" style="cursor:pointer">
@@ -539,6 +581,8 @@ async function render(container, mode) {
   let recurCount = '';
   try { const rc = await apiJson('/admin/api/recurring'); recurCount = `${rc.length} 項`; } catch { /* 忽略 */ }
   const debtCount = debtCountText(await fetchDebtTotals());
+  let home = null;
+  try { home = await homeNetwork()?.status(); } catch { /* 讀不到就不顯示這一列 */ }
 
   const inner = document.createElement('div');
   inner.innerHTML = `
@@ -560,6 +604,7 @@ async function render(container, mode) {
       { act: 'import', icon: 'ti-file-import', label: '匯入備份' },
       { act: 'reminder', icon: 'ti-bell', label: '記帳提醒' },
       { act: 'geo', icon: 'ti-map-pin', label: '記帳時記錄位置', extra: geoEnabled() ? '開' : '關', extraEl: 'geo-status' },
+      ...(home ? [{ act: 'home', icon: 'ti-home', label: '在家直連', extra: home.address ? '開' : '關', extraEl: 'home-status' }] : []),
     ])}
     <div class="card" style="padding:var(--space-emphasis);margin-bottom:var(--space-lg)">
       <div style="display:flex;align-items:center;gap:13px;margin-bottom:var(--space-base)"><i class="ti ti-palette" style="font-size:var(--text-xl);color:var(--muted)"></i><span style="flex:1;color:var(--text);font-size:15px">外觀主題</span></div>
@@ -581,6 +626,7 @@ async function render(container, mode) {
       else if (act === 'import') openImport();
       else if (act === 'reminder') openReminder();
       else if (act === 'geo') toggleGeo(inner);
+      else if (act === 'home') openHomeNetwork(inner);
       else if (act === 'sync') showToast(isOnline() ? '資料即時同步至雲端，免手動備份' : '目前離線，顯示本地快取；恢復連線後會即時同步', 'info');
       return;
     }

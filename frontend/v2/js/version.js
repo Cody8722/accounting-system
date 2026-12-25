@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.31.0';
-export const RELEASE_NOTE = '刪除帳號時會給一組遷移代碼，可在別的帳號「我的 → 帳戶管理」把資料搬過去（照片也一起）';
+export const APP_VERSION = '1.32.0';
+export const RELEASE_NOTE = 'Android App 可在「我的 → 在家直連」填家裡的 IP，在家不用開 Tailscale（需先更新 App）';
