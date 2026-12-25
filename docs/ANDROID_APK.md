@@ -60,6 +60,8 @@ APK 必須用同一把金鑰簽章才能「更新」；**金鑰遺失就只能�
 
 測試版：到 GitHub → Actions → Android APK → 某次執行 → Artifacts 下載 `apk-test-…`，解壓後安裝。
 
+預覽版：手動觸發 Android APK 時選 `preview`，會載入**正式站**但裝成「記帳（測試）」，不影響正式版 App。用來在發版前測原生功能（例如在家直連）；裡面看到的是正式資料。
+
 ## 本機開發（需要 Android Studio）
 
 ```bash

@@ -21,11 +21,11 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: '載入哪個站（test／prod）'
+        description: '載入哪個站（preview＝載入正式站，但裝成「記帳（測試）」，不影響正式版 App）'
         required: true
         default: test
         type: choice
-        options: [test, prod]
+        options: [test, prod, preview]
 
 permissions:
   contents: write
@@ -36,6 +36,9 @@ jobs:
     timeout-minutes: 30
     env:
       TARGET: ${{ github.event_name == 'release' && 'prod' || inputs.target || 'test' }}
+      # 載入的站與 App 身分分開：preview 用正式站網址、測試版的 applicationId
+      SITE: ${{ (github.event_name == 'release' || inputs.target == 'prod' || inputs.target == 'preview') && 'prod' || 'test' }}
+      APP_TARGET: ${{ (github.event_name == 'release' || inputs.target == 'prod') && 'prod' || 'test' }}
       HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -56,14 +59,14 @@ jobs:
         working-directory: mobile
         run: |
           npm ci
-          node scripts/configure.mjs "$TARGET"
+          node scripts/configure.mjs "$SITE"
           npx cap sync android
 
       - name: 單元測試（在家直連的選路）
         working-directory: mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon :app:testDebugUnitTest -PappTarget="$TARGET"
+          ./gradlew --no-daemon :app:testDebugUnitTest -PappTarget="$APP_TARGET"
 
       - name: 版號
         id: ver
@@ -95,7 +98,7 @@ jobs:
           task=assembleDebug; type=debug
           if [ "$HAS_KEY" = "true" ]; then task=assembleRelease; type=release; fi
           ./gradlew --no-daemon "$task" \
-            -PappTarget="$TARGET" \
+            -PappTarget="$APP_TARGET" \
             -PversionCode="${{ github.run_number }}" \
             -PversionName="${{ steps.ver.outputs.name }}"
           apk=$(ls app/build/outputs/apk/$type/*.apk | head -1)
