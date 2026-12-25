@@ -1280,7 +1280,7 @@ GET /admin/api/accounting/comparison?period=week
 
 ## 欠款追蹤
 
-欠款追蹤記錄「借出」「借入」款項，支援單一對象與多人分帳（`members`）兩種模式。還款時會自動同步寫入一筆記帳記錄（`debt_id` 指向該筆欠款、`auto_generated: true`），讓還款金額同時反映在收支統計中。
+欠款追蹤記錄「借出」「借入」款項，支援單一對象與多人分帳（`members`）兩種模式。還款時會自動同步寫入一筆記帳記錄（`debt_id` 指向該筆欠款、`auto_generated: true`），讓還款金額同時反映在收支統計中。在明細修改建立時記的「借出／借入」金額，欠款的 `amount` 會一起改；改得比已還的少、或欠款有 `members` 時回 400。
 
 以下端點皆需要 JWT Token 認證。
 
