@@ -14,6 +14,11 @@ function plugin(name) {
   return window.Capacitor?.Plugins?.[name];
 }
 
+/** 「在家直連」外掛；瀏覽器裡或舊版 APK 沒有這個外掛時回傳 null */
+export function homeNetwork() {
+  return (isNativeApp() && plugin('HomeNetwork')) || null;
+}
+
 // 每次寫進手機的片段大小。base64 會經過 JS↔原生橋接，切小一點才不會一次吃掉幾百 MB 記憶體
 const CHUNK_BYTES = 3 * 1024 * 1024; // 3 的倍數：各段 base64 不會有補位
 const EXPORT_DIR = 'exports';

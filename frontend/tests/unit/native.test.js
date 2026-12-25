@@ -6,7 +6,7 @@
  */
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { bytesToBase64, rechunk, isNativeApp, saveResponse } from '../../v2/js/native.js';
+import { bytesToBase64, rechunk, isNativeApp, saveResponse, homeNetwork } from '../../v2/js/native.js';
 
 function streamOf(parts) {
   return new ReadableStream({
@@ -103,4 +103,14 @@ test('APK：使用者關掉分享選單回 cancelled，不丟錯', async () => {
 test('APK：其他分享錯誤照樣丟出', async () => {
   window.Capacitor = fakeCapacitor({ shareError: 'boom' });
   await assert.rejects(saveResponse(new Response('x'), 'a.csv'), /boom/);
+});
+
+test('在家直連：瀏覽器與沒有外掛的舊版 APK 都回傳 null', () => {
+  window.Capacitor = undefined;
+  assert.equal(homeNetwork(), null);
+  window.Capacitor = fakeCapacitor();
+  assert.equal(homeNetwork(), null);
+  const plugin = {};
+  window.Capacitor = { isNativePlatform: () => true, Plugins: { HomeNetwork: plugin } };
+  assert.equal(homeNetwork(), plugin);
 });
