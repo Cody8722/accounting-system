@@ -554,6 +554,21 @@ export function isAddOpen() {
   return host !== null;
 }
 
+/** el 是否就是「記一筆」的容器（電腦外殼的容器也是 .overlay，供 back.js 分辨） */
+export function isAddHost(el) {
+  return el === host;
+}
+
+function hasUnsavedInput() {
+  return buf !== '' || acc !== null || note.trim() !== '' || pendingPhotos.length > 0 || restrictedAmountStr !== '';
+}
+
+/** 返回鍵關閉「記一筆」：手勢返回很容易誤觸，已經填了內容就先問 */
+export async function requestCloseAdd() {
+  if (hasUnsavedInput() && !(await showConfirm('這筆還沒儲存，確定放棄？', { confirmText: '放棄' }))) return;
+  if (isAddOpen()) close(); // 詢問期間可能剛好存檔完成、已經關掉
+}
+
 /** 靜默關閉（不觸發刷新）——供切換手機/電腦外殼時清掉舊的記帳覆蓋層 */
 export function closeAdd() {
   if (host) { host.remove(); host = null; }
