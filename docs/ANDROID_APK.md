@@ -17,6 +17,10 @@
 - 匯出報表：WebView 不處理下載，改成存到 App 內，再開手機的分享選單（存到雲端硬碟、傳給 LINE…）。程式在 `frontend/v2/js/native.js`，瀏覽器裡照舊直接下載。
 - 其餘功能與瀏覽器相同。CSP 不影響 Capacitor 注入的原生橋接（用 WebView 的 document-start script，不是行內 `<script>`）。
 
+## 返回鍵
+
+殼（`MainActivity.java`）收到返回鍵時先問網頁（`frontend/v2/js/back.js` 的 `window.__appBack()`）：有視窗就關最上面那個，在其他分頁就回帳本，鎖定模式連按兩次解鎖；都沒有才把 App 退到背景。退到背景不會結束 App，回來還在原畫面。網頁沒有 `__appBack`（舊版前端、錯誤頁）時一律退到背景。
+
 ## 在家直連（在家不用開 Tailscale）
 
 在 App 填一次伺服器在家裡的區網 IP，之後自動選路：在家走區網，出門走 Tailscale。
