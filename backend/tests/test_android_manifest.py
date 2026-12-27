@@ -34,7 +34,15 @@ def test_manifest_declares_permission(permission):
 
 def test_target_sdk_37_requires_local_network_permission():
     """目標 37 以上的 App 在 Android 17 連區網要有 ACCESS_LOCAL_NETWORK，否則「在家直連」連不到。"""
-    gradle = (ROOT / "mobile" / "android" / "variables.gradle").read_text("utf-8")
+    android = ROOT / "mobile" / "android"
+    app_gradle = (android / "app" / "build.gradle").read_text("utf-8")
+    # app 沒引用這個變數的話，實際的 targetSdk 會跟著 compileSdk 走，下面檢查的數字就不算數
+    assert re.search(
+        r"^\s*targetSdkVersion\s+rootProject\.ext\.targetSdkVersion",
+        app_gradle,
+        re.M,
+    )
+    gradle = (android / "variables.gradle").read_text("utf-8")
     target = int(re.search(r"^\s*targetSdkVersion\s*=\s*(\d+)", gradle, re.M).group(1))
     declared = "android.permission.ACCESS_LOCAL_NETWORK" in MANIFEST.read_text("utf-8")
     assert target <= 36 or declared

@@ -24,6 +24,8 @@ android {
     defaultConfig {
         applicationId "io.github.cody8722.accounting"
         minSdkVersion rootProject.ext.minSdkVersion
+        // 一定要寫：沒寫會自動跟著 compileSdk 走，variables.gradle 的數字就沒有作用
+        targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode((project.findProperty('versionCode') ?: '1') as Integer)
         versionName(project.findProperty('versionName') ?: '0.0.0-dev')
         if (isTestTarget) {
