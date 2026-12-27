@@ -40,4 +40,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- MainActivity 監聽網路狀態，轉告 WebView（navigator.onLine／online、offline 事件） -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 「記帳時記錄位置」：沒宣告的話 Android 直接拒絕、不會跳詢問。使用者打開開關時才會問 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 </manifest>

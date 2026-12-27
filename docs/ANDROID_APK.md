@@ -15,6 +15,7 @@
 ## 網頁在 App 裡的差異
 
 - 匯出報表：WebView 不處理下載，改成存到 App 內，再開手機的分享選單（存到雲端硬碟、傳給 LINE…）。程式在 `frontend/v2/js/native.js`，瀏覽器裡照舊直接下載。
+- 記帳時記錄位置：打開開關時，Android 會詢問定位權限。權限要在 `AndroidManifest.xml` 宣告，沒宣告會直接被拒絕、不會詢問。
 - 其餘功能與瀏覽器相同。CSP 不影響 Capacitor 注入的原生橋接（用 WebView 的 document-start script，不是行內 `<script>`）。
 
 ## 在家直連（在家不用開 Tailscale）
