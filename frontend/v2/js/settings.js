@@ -450,6 +450,8 @@ function openPhotoGallery() {
   });
 }
 
+// 「記帳提醒」入口暫時隱藏：目前只會存設定，沒有任何程式會發通知。程式保留，做好通知再改回 true。
+const REMINDER_ENTRY_ENABLED = false;
 const REMINDER_KEY = 'v2-reminder';
 function getReminder() { try { return JSON.parse(localStorage.getItem(REMINDER_KEY)) || { on: false, time: '21:00' }; } catch { return { on: false, time: '21:00' }; } }
 function openReminder() {
@@ -602,7 +604,7 @@ async function render(container, mode) {
       { act: 'sync', icon: 'ti-refresh', label: '資料同步', extra: isOnline() ? '已同步' : '離線', extraEl: 'sync-status' },
       { act: 'export', icon: 'ti-file-export', label: '匯出報表' },
       { act: 'import', icon: 'ti-file-import', label: '匯入備份' },
-      { act: 'reminder', icon: 'ti-bell', label: '記帳提醒' },
+      ...(REMINDER_ENTRY_ENABLED ? [{ act: 'reminder', icon: 'ti-bell', label: '記帳提醒' }] : []),
       { act: 'geo', icon: 'ti-map-pin', label: '記帳時記錄位置', extra: geoEnabled() ? '開' : '關', extraEl: 'geo-status' },
       ...(home ? [{ act: 'home', icon: 'ti-home', label: '在家直連', extra: home.address ? '開' : '關', extraEl: 'home-status' }] : []),
     ])}
