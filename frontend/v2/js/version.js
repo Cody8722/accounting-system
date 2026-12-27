@@ -7,5 +7,5 @@
  *
  * 刻意只保留最新一行、不做完整 CHANGELOG；使用者升版後看到的就是這一行。
  */
-export const APP_VERSION = '1.33.0';
-export const RELEASE_NOTE = 'Android App 按返回鍵會先關視窗、回上一層，不會直接離開（需先更新 App）';
+export const APP_VERSION = '1.33.1';
+export const RELEASE_NOTE = '「記帳提醒」還不會真的通知，先隱藏，做好再開放';

@@ -1,7 +1,9 @@
 ext {
     minSdkVersion = 26
     compileSdkVersion = 37
-    targetSdkVersion = 37
+    // 先留在 36：目標 37 的 App 在 Android 17 連家裡區網要另外取得 ACCESS_LOCAL_NETWORK，
+    // 沒取得時「在家直連」會連不到。要升到 37，得先在 App 裡做好這個權限的宣告與詢問
+    targetSdkVersion = 36
     androidxActivityVersion = '1.13.0'
     androidxAppCompatVersion = '1.8.0'
     androidxCoordinatorLayoutVersion = '1.3.0'
