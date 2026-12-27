@@ -6,6 +6,7 @@ import android.net.Network;
 import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -48,7 +49,25 @@ public class MainActivity extends BridgeActivity {
         currentNetwork = connectivity.getActiveNetwork();
         setWebViewOnline(currentNetwork != null);
         connectivity.registerDefaultNetworkCallback(networkCallback);
+        getOnBackPressedDispatcher().addCallback(this, backCallback);
     }
+
+    // 返回鍵：先讓網頁關視窗或回上一層（frontend/v2/js/back.js），沒有東西可關才離開。
+    // 離開是退到背景、不結束 Activity，回來時畫面和填到一半的內容都還在。
+    // 舊版前端和錯誤頁沒有 __appBack，一律退到背景。
+    private final OnBackPressedCallback backCallback = new OnBackPressedCallback(true) {
+        @Override
+        public void handleOnBackPressed() {
+            WebView webView = getBridge() == null ? null : getBridge().getWebView();
+            if (webView == null) {
+                moveTaskToBack(true);
+                return;
+            }
+            webView.evaluateJavascript("!!(window.__appBack && window.__appBack())", (handled) -> {
+                if (!"true".equals(handled)) moveTaskToBack(true);
+            });
+        }
+    };
 
     @Override
     public void onDestroy() {

@@ -13,6 +13,7 @@ import { isOnline } from './offline.js';
 import { flushOutbox, pendingCount } from './sync.js';
 import { on, emit } from './store.js';
 import { isAddOpen } from './add.js';
+import { initBackButton } from './back.js';
 import { applyCachedCategories, refreshCategories } from './categories.js';
 
 const root = document.getElementById('app');
@@ -152,6 +153,7 @@ function hideSplash() {
 async function boot() {
   try {
     initTheme();
+    initBackButton();
     maybeShowUpdateToast();
     setupOfflineIndicator();
     // token 失效時回到登入
